@@ -106,20 +106,11 @@ export default function FindDoctorsPage() {
                 Find Doctors
               </h1>
               <p className="font-body text-body-lg text-on-surface-variant mt-1">
-                Search verified specialists by name, specialization, hospital,
-                and location.
+                Filter verified specialists by specialization and hospital.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-surface-container-low p-4 rounded-lg border border-outline-variant">
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search doctor or specialty..."
-                aria-label="Search doctor or specialty"
-                className="px-4 py-2.5 rounded-md bg-surface border border-outline-variant font-body text-body-md text-on-surface focus:border-primary focus:outline-none"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-surface-container-low p-4 rounded-lg border border-outline-variant">
               <div ref={specDropdownRef} className="relative">
                 <div className="relative flex items-center">
                   <input
@@ -233,17 +224,10 @@ export default function FindDoctorsPage() {
                 {hospitals.map((h) => (
                   <option key={h._id} value={h._id}>
                     {h.name}
+                    {h.address?.city ? ` — ${h.address.city}` : ""}
                   </option>
                 ))}
               </select>
-              <input
-                type="text"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="City / Town (e.g. Mysuru)"
-                aria-label="City"
-                className="px-4 py-2.5 rounded-md bg-surface border border-outline-variant font-body text-body-md text-on-surface focus:border-primary focus:outline-none"
-              />
             </div>
           </div>
         </section>

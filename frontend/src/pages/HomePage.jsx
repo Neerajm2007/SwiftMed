@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import PublicHeader from "../components/PublicHeader";
 import PublicFooter from "../components/PublicFooter";
 import {
@@ -9,12 +9,12 @@ import {
 } from "../services/api";
 
 export default function HomePage() {
-  const [searchQuery, setSearchQuery] = useState("");
   const [hospitals, setHospitals] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [doctors, setDoctors] = useState([]);
+  const [totalHospitals, setTotalHospitals] = useState(0);
+  const [totalDoctors, setTotalDoctors] = useState(0);
   const [loading, setLoading] = useState(true);
-  const navigate = useNavigate();
 
   useEffect(() => {
     let active = true;
@@ -26,9 +26,13 @@ export default function HomePage() {
           getDoctorsApi(),
         ]);
         if (!active) return;
-        setHospitals((hospRes.data || []).slice(0, 3));
+        const allHospitals = hospRes.data || [];
+        const allDoctors = docRes.data || [];
+        setTotalHospitals(allHospitals.length);
+        setTotalDoctors(allDoctors.length);
+        setHospitals(allHospitals.slice(0, 6));
         setDepartments((deptRes.data || []).slice(0, 8));
-        setDoctors((docRes.data || []).slice(0, 4));
+        setDoctors(allDoctors.slice(0, 4));
       } catch {
         // Keep empty states cleanly if backend is offline
       } finally {
@@ -40,12 +44,6 @@ export default function HomePage() {
       active = false;
     };
   }, []);
-
-  const handleSearch = (e) => {
-    e.preventDefault();
-    const q = searchQuery.trim();
-    navigate(q ? `/doctors?search=${encodeURIComponent(q)}` : "/doctors");
-  };
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
@@ -72,35 +70,6 @@ export default function HomePage() {
                 nearby hospitals, digital medical records, and rapid ambulance
                 dispatch — all in one clear, easy-to-use platform.
               </p>
-
-              {/* Search Bar */}
-              <form
-                onSubmit={handleSearch}
-                className="bg-surface p-2 rounded-lg border border-outline-variant shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-              >
-                <div className="relative flex-1 flex items-center">
-                  <span
-                    className="material-symbols-outlined absolute left-3.5 text-on-surface-variant text-xl pointer-events-none"
-                    aria-hidden="true"
-                  >
-                    search
-                  </span>
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    aria-label="Search doctors, hospitals, or specializations"
-                    placeholder="Search doctor, hospital, or specialization (e.g. Cardiology)..."
-                    className="w-full pl-11 pr-4 py-3 rounded-md border-0 bg-transparent text-on-surface placeholder:text-on-surface-variant/70 font-body text-body-md focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="px-6 py-3 rounded-md bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-colors duration-state-change shrink-0"
-                >
-                  Search Care
-                </button>
-              </form>
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
                 <Link
@@ -142,7 +111,7 @@ export default function HomePage() {
                 <div className="grid grid-cols-2 gap-3 pt-2">
                   <div className="p-3.5 rounded-lg bg-surface-container-low border border-outline-variant">
                     <span className="font-headline text-title-lg text-primary block">
-                      {hospitals.length}
+                      {totalHospitals}
                     </span>
                     <span className="font-body text-label-md text-on-surface-variant">
                       Partner Hospitals
@@ -150,7 +119,7 @@ export default function HomePage() {
                   </div>
                   <div className="p-3.5 rounded-lg bg-surface-container-low border border-outline-variant">
                     <span className="font-headline text-title-lg text-secondary block">
-                      {doctors.length}
+                      {totalDoctors}
                     </span>
                     <span className="font-body text-label-md text-on-surface-variant">
                       Verified Doctors

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import SuperAdminLayout from "../layouts/SuperAdminLayout";
+import PasswordInput from "../components/PasswordInput";
 import {
   createSuperDepartmentApi,
   createSuperDeptAdminApi,
+  createSuperDoctorApi,
   createSuperHospitalApi,
   getSuperAuditLogsApi,
   getSuperDepartmentsApi,
@@ -53,22 +55,41 @@ export default function SuperAdminManagePage() {
     departmentId: "",
   });
 
+  const [doctorForm, setDoctorForm] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    password: "",
+    hospitalId: "",
+    departmentId: "",
+    specialization: "",
+    qualifications: "MBBS, MD",
+    registrationNumber: "",
+    experienceYears: "5",
+    consultationFee: "400",
+  });
+
   const loadAll = useCallback(async () => {
-    try {
-      const [hRes, dRes, aRes, docRes, logRes] = await Promise.all([
-        getSuperHospitalsApi(),
-        getSuperDepartmentsApi(),
-        getSuperDeptAdminsApi(),
-        getSuperDoctorsApi(),
-        getSuperAuditLogsApi(),
-      ]);
-      setHospitals(hRes.data || []);
-      setDepartments(dRes.data || []);
-      setAdmins(aRes.data || []);
-      setDoctors(docRes.data || []);
-      setLogs(logRes.data || []);
-    } catch {
-      setError("Failed to load platform management data.");
+    const results = await Promise.allSettled([
+      getSuperHospitalsApi(),
+      getSuperDepartmentsApi(),
+      getSuperDeptAdminsApi(),
+      getSuperDoctorsApi(),
+      getSuperAuditLogsApi(),
+    ]);
+    const [hRes, dRes, aRes, docRes, logRes] = results;
+    if (hRes.status === "fulfilled") setHospitals(hRes.value.data || []);
+    if (dRes.status === "fulfilled") setDepartments(dRes.value.data || []);
+    if (aRes.status === "fulfilled") setAdmins(aRes.value.data || []);
+    if (docRes.status === "fulfilled") setDoctors(docRes.value.data || []);
+    if (logRes.status === "fulfilled") setLogs(logRes.value.data || []);
+
+    const firstRejected = results.find((r) => r.status === "rejected");
+    if (firstRejected) {
+      setError(
+        firstRejected.reason?.response?.data?.message ||
+          "Some platform data could not be loaded. Please refresh."
+      );
     }
   }, []);
 
@@ -150,6 +171,40 @@ export default function SuperAdminManagePage() {
   const filteredDeptsForAdmin = departments.filter(
     (d) => !adminForm.hospitalId || d.hospitalId?._id === adminForm.hospitalId
   );
+
+  const filteredDeptsForDoctor = departments.filter(
+    (d) => !doctorForm.hospitalId || d.hospitalId?._id === doctorForm.hospitalId
+  );
+
+  const handleCreateDoctor = async (e) => {
+    e.preventDefault();
+    setMsg("");
+    setError("");
+    try {
+      await createSuperDoctorApi({
+        ...doctorForm,
+        experienceYears: Number(doctorForm.experienceYears) || 0,
+        consultationFee: Number(doctorForm.consultationFee) || 300,
+      });
+      setMsg("Doctor added and approved successfully.");
+      setDoctorForm({
+        name: "",
+        email: "",
+        phone: "",
+        password: "",
+        hospitalId: "",
+        departmentId: "",
+        specialization: "",
+        qualifications: "MBBS, MD",
+        registrationNumber: "",
+        experienceYears: "5",
+        consultationFee: "400",
+      });
+      await loadAll();
+    } catch (err) {
+      setError(err?.response?.data?.message || "Failed to add doctor.");
+    }
+  };
 
   return (
     <SuperAdminLayout title="Platform Management">
@@ -267,7 +322,7 @@ export default function SuperAdminManagePage() {
               <input required placeholder="Admin Name *" value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
               <input required type="email" placeholder="Email *" value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
               <input required placeholder="Phone *" value={adminForm.phone} onChange={(e) => setAdminForm({ ...adminForm, phone: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
-              <input required type="password" minLength={8} placeholder="Password (min 8) *" value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <PasswordInput required minLength={8} placeholder="Password (min 8) *" value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
               <select required value={adminForm.hospitalId} onChange={(e) => setAdminForm({ ...adminForm, hospitalId: e.target.value, departmentId: "" })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md">
                 <option value="">Select Hospital *</option>
                 {hospitals.map((h) => (
@@ -314,27 +369,80 @@ export default function SuperAdminManagePage() {
 
         {/* All Doctors Tab */}
         {activeTab === "doctors" && (
-          <div className="bg-surface rounded-xl border border-outline-variant p-6 shadow-sm space-y-3">
-            {doctors.map((doc) => (
-              <div key={doc._id} className="p-4 rounded-lg bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="font-label text-label-lg">{doc.userId?.name}</p>
-                  <p className="text-body-md text-on-surface-variant">{doc.specialization} &middot; {doc.departmentId?.name} &middot; {doc.hospitalId?.name}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await toggleSuperDoctorStatusApi(doc._id, !doc.isActive);
-                    await loadAll();
-                  }}
-                  className={`px-3.5 py-2 rounded-md font-label text-label-md ${
-                    doc.isActive ? "border border-warning text-warning" : "bg-accent text-on-accent"
-                  }`}
-                >
-                  {doc.isActive ? "Deactivate" : "Approve & Activate"}
+          <div className="flex flex-col gap-6">
+            <form
+              onSubmit={handleCreateDoctor}
+              className="bg-surface rounded-xl border border-outline-variant p-6 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+            >
+              <input required placeholder="Doctor Name *" value={doctorForm.name} onChange={(e) => setDoctorForm({ ...doctorForm, name: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <input required type="email" placeholder="Email *" value={doctorForm.email} onChange={(e) => setDoctorForm({ ...doctorForm, email: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <input required placeholder="Phone *" value={doctorForm.phone} onChange={(e) => setDoctorForm({ ...doctorForm, phone: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <PasswordInput required minLength={8} placeholder="Password (min 8) *" value={doctorForm.password} onChange={(e) => setDoctorForm({ ...doctorForm, password: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <select required value={doctorForm.hospitalId} onChange={(e) => setDoctorForm({ ...doctorForm, hospitalId: e.target.value, departmentId: "" })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md">
+                <option value="">Select Hospital *</option>
+                {hospitals.map((h) => (
+                  <option key={h._id} value={h._id}>{h.name}</option>
+                ))}
+              </select>
+              <select required value={doctorForm.departmentId} onChange={(e) => {
+                const dept = departments.find((d) => d._id === e.target.value);
+                setDoctorForm({
+                  ...doctorForm,
+                  departmentId: e.target.value,
+                  specialization: dept?.name || doctorForm.specialization,
+                });
+              }} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md">
+                <option value="">Select Department *</option>
+                {filteredDeptsForDoctor.map((d) => (
+                  <option key={d._id} value={d._id}>{d.name}</option>
+                ))}
+              </select>
+              <input required placeholder="Specialization (e.g. Cardiology) *" value={doctorForm.specialization} onChange={(e) => setDoctorForm({ ...doctorForm, specialization: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <input required placeholder="Registration No (e.g. KMC-50101) *" value={doctorForm.registrationNumber} onChange={(e) => setDoctorForm({ ...doctorForm, registrationNumber: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <input placeholder="Qualifications (comma separated)" value={doctorForm.qualifications} onChange={(e) => setDoctorForm({ ...doctorForm, qualifications: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <input type="number" min="0" placeholder="Experience (Years)" value={doctorForm.experienceYears} onChange={(e) => setDoctorForm({ ...doctorForm, experienceYears: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <input type="number" min="0" placeholder="Consultation Fee (₹)" value={doctorForm.consultationFee} onChange={(e) => setDoctorForm({ ...doctorForm, consultationFee: e.target.value })} className="px-3 py-2.5 rounded-md border border-outline-variant text-body-md" />
+              <div className="flex items-center justify-end">
+                <button type="submit" className="w-full px-5 py-2.5 rounded-md bg-primary text-on-primary font-label text-label-lg">
+                  + Add Doctor
                 </button>
               </div>
-            ))}
+            </form>
+
+            <div className="bg-surface rounded-xl border border-outline-variant p-6 shadow-sm space-y-3">
+              <p className="font-label text-label-lg text-on-surface-variant">
+                Total Registered Doctors: {doctors.length}
+              </p>
+              {doctors.map((doc) => (
+                <div key={doc._id} className="p-4 rounded-lg bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-label text-label-lg">{doc.userId?.name}</p>
+                    <p className="text-body-md text-on-surface-variant">
+                      {doc.specialization} &middot; {doc.departmentId?.name} &middot; {doc.hospitalId?.name} &middot; &#8377;{doc.consultationFee}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setMsg("");
+                      setError("");
+                      try {
+                        await toggleSuperDoctorStatusApi(doc._id, !doc.isActive);
+                        setMsg(`Doctor ${doc.isActive ? "deactivated" : "approved & activated"}.`);
+                        await loadAll();
+                      } catch (err) {
+                        setError(err?.response?.data?.message || "Failed to update doctor status.");
+                      }
+                    }}
+                    className={`px-3.5 py-2 rounded-md font-label text-label-md ${
+                      doc.isActive ? "border border-warning text-warning" : "bg-accent text-on-accent"
+                    }`}
+                  >
+                    {doc.isActive ? "Deactivate" : "Approve & Activate"}
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

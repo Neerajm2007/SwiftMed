@@ -503,6 +503,142 @@ export const getAllDoctorsGlobal = async (req, res, next) => {
   }
 };
 
+export const createDoctorGlobal = async (req, res, next) => {
+  const session = await mongoose.startSession();
+  try {
+    const {
+      name,
+      email,
+      phone,
+      password,
+      hospitalId,
+      departmentId,
+      specialization,
+      qualifications,
+      registrationNumber,
+      experienceYears,
+      consultationFee,
+    } = req.body;
+
+    if (
+      !name ||
+      !email ||
+      !phone ||
+      !password ||
+      !hospitalId ||
+      !departmentId ||
+      !specialization ||
+      !registrationNumber
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "name, email, phone, password, hospitalId, departmentId, specialization, and registrationNumber are required.",
+      });
+    }
+
+    if (String(password).length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 8 characters long.",
+      });
+    }
+
+    const department = await Department.findById(departmentId).lean();
+    if (!department || String(department.hospitalId) !== String(hospitalId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid hospitalId or departmentId combination.",
+      });
+    }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const existingUser = await User.findOne({ email: normalizedEmail });
+    if (existingUser) {
+      return res.status(409).json({
+        success: false,
+        message: "An account with this email already exists.",
+      });
+    }
+
+    let createdDoctor;
+    await session.withTransaction(async () => {
+      const [userDoc] = await User.create(
+        [
+          {
+            name: String(name).trim(),
+            email: normalizedEmail,
+            phone: String(phone).trim(),
+            passwordHash: password,
+            role: "doctor",
+            isActive: true,
+          },
+        ],
+        { session }
+      );
+
+      const quals = Array.isArray(qualifications)
+        ? qualifications
+        : String(qualifications || "MBBS")
+            .split(",")
+            .map((q) => q.trim())
+            .filter(Boolean);
+
+      const [doctorDoc] = await Doctor.create(
+        [
+          {
+            userId: userDoc._id,
+            hospitalId,
+            departmentId,
+            qualifications: quals.length ? quals : ["MBBS"],
+            specialization: String(specialization).trim(),
+            registrationNumber: String(registrationNumber).trim().toUpperCase(),
+            experienceYears: Number(experienceYears) || 0,
+            consultationFee: Number(consultationFee) || 300,
+            isVerified: true,
+            isActive: true,
+          },
+        ],
+        { session }
+      );
+      createdDoctor = doctorDoc;
+    });
+
+    await logAuditEvent({
+      actorId: req.user.userId,
+      actorRole: req.user.role,
+      action: "SUPER_ADMIN_DOCTOR_CREATED",
+      resourceType: "Doctor",
+      resourceId: createdDoctor._id,
+      departmentId,
+      outcome: "Success",
+      ipAddress: req.ip,
+    });
+
+    const populated = await Doctor.findById(createdDoctor._id)
+      .populate("userId", "name email phone isActive")
+      .populate("hospitalId", "name")
+      .populate("departmentId", "name code")
+      .lean();
+
+    return res.status(201).json({
+      success: true,
+      message: "Doctor created and approved successfully.",
+      data: populated,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "Doctor email or registration number already exists.",
+      });
+    }
+    return next(error);
+  } finally {
+    await session.endSession();
+  }
+};
+
 export const toggleDoctorStatusGlobal = async (req, res, next) => {
   const session = await mongoose.startSession();
   try {

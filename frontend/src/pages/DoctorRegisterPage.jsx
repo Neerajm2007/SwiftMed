@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import PasswordInput from "../components/PasswordInput";
 import {
   getDepartmentsApi,
   getHospitalsApi,
@@ -130,7 +131,7 @@ export default function DoctorRegisterPage() {
               <input required placeholder="Full Name *" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="px-4 py-3 rounded-md border border-outline-variant text-body-md" />
               <input required type="email" placeholder="Medical Email *" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-4 py-3 rounded-md border border-outline-variant text-body-md" />
               <input required type="tel" placeholder="Phone Number *" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-4 py-3 rounded-md border border-outline-variant text-body-md" />
-              <input required type="password" minLength={8} placeholder="Password (min 8 chars) *" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="px-4 py-3 rounded-md border border-outline-variant text-body-md" />
+              <PasswordInput required minLength={8} placeholder="Password (min 8 chars) *" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="px-4 py-3 rounded-md border border-outline-variant text-body-md" />
               <select required value={form.hospitalId} onChange={(e) => setForm({ ...form, hospitalId: e.target.value, departmentId: "" })} className="px-4 py-3 rounded-md border border-outline-variant text-body-md">
                 <option value="">Select Hospital *</option>
                 {hospitals.map((h) => (

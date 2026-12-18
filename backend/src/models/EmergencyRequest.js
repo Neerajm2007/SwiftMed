@@ -19,8 +19,8 @@ const emergencyRequestSchema = new mongoose.Schema(
       bloodGroup: { type: String, trim: true },
     },
     guardianContact: {
-      name: { type: String, required: true, trim: true },
-      phone: { type: String, required: true, trim: true },
+      name: { type: String, trim: true },
+      phone: { type: String, trim: true },
     },
     hospitalId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -43,7 +43,34 @@ const emergencyRequestSchema = new mongoose.Schema(
       lat: { type: Number, min: -90, max: 90 },
       lng: { type: Number, min: -180, max: 180 },
       manualAddress: { type: String, trim: true },
+      mapsUrl: { type: String, trim: true },
       isGps: { type: Boolean, default: false },
+    },
+    adminNotified: {
+      type: Boolean,
+      default: false,
+    },
+    adminNotifiedAt: {
+      type: Date,
+    },
+    smsDeliveries: {
+      type: [
+        {
+          name: { type: String, trim: true },
+          relationship: { type: String, trim: true },
+          phone: { type: String, trim: true },
+          status: {
+            type: String,
+            enum: ["SENT", "FAILED", "NOT_CONFIGURED"],
+            required: true,
+          },
+          provider: { type: String, trim: true },
+          messageId: { type: String, trim: true },
+          error: { type: String, trim: true },
+          attemptedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
     },
     ambulanceId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -52,15 +79,17 @@ const emergencyRequestSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: [
+        "Emergency Requested",
         "Requested",
         "Admin Notified",
+        "Emergency Contacts Notified",
         "Ambulance Assigned",
         "On the Way",
         "Patient Picked Up",
         "Completed",
         "Cancelled",
       ],
-      default: "Requested",
+      default: "Emergency Requested",
     },
   },
   {

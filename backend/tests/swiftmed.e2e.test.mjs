@@ -271,7 +271,7 @@ const run = async () => {
     assert.equal(amb.status, 201);
     cleanup.ambulances.push(amb.data.data._id);
 
-    const emg = await reqJson("/emergencies", "POST", { patientName: "E2E", patientPhone: "9000000004", guardianName: "G", guardianPhone: "9000000005", hospitalId: hospId, departmentId: deptAId, emergencyType: "Cardiac", location: { lat: 0, lng: 0, isGps: true } });
+    const emg = await reqJson("/emergencies", "POST", { patientName: "E2E", patientPhone: "9000000004", guardianName: "G", guardianPhone: "9845000005", hospitalId: hospId, departmentId: deptAId, emergencyType: "Cardiac", location: { lat: 0, lng: 0, isGps: true } }, patToken);
     assert.equal(emg.status, 201);
     cleanup.emergencies.push(emg.data.data._id);
 

@@ -136,6 +136,29 @@ export const updatePatientProfileApi = async (payload) => {
   return data;
 };
 
+export const getEmergencyContactsApi = async () => {
+  const { data } = await api.get("/patients/emergency-contacts");
+  return data;
+};
+
+export const addEmergencyContactApi = async (payload) => {
+  const { data } = await api.post("/patients/emergency-contacts", payload);
+  return data;
+};
+
+export const updateEmergencyContactApi = async (contactId, payload) => {
+  const { data } = await api.patch(
+    `/patients/emergency-contacts/${contactId}`,
+    payload
+  );
+  return data;
+};
+
+export const deleteEmergencyContactApi = async (contactId) => {
+  const { data } = await api.delete(`/patients/emergency-contacts/${contactId}`);
+  return data;
+};
+
 // Doctor Portal
 export const getDoctorProfileApi = async () => {
   const { data } = await api.get("/doctor/profile");
@@ -274,6 +297,11 @@ export const toggleSuperDeptAdminStatusApi = async (id, isActive) => {
 
 export const getSuperDoctorsApi = async () => {
   const { data } = await api.get("/super-admin/doctors");
+  return data;
+};
+
+export const createSuperDoctorApi = async (payload) => {
+  const { data } = await api.post("/super-admin/doctors", payload);
   return data;
 };
 

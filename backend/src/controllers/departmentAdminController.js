@@ -252,6 +252,7 @@ export const updateDepartmentDoctor = async (req, res, next) => {
       "followUpFee",
       "bio",
       "languages",
+      "availability",
     ];
     const updates = {};
     for (const field of allowedFields) {

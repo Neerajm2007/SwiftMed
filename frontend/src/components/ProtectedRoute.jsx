@@ -20,6 +20,18 @@ export default function ProtectedRoute({ children, allowedRoles = ["patient"] })
   }
 
   if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+    if (allowedRoles.includes("patient")) {
+      return (
+        <Navigate
+          to="/login"
+          state={{
+            from: location,
+            roleMessage: "Please sign in with a Patient account to book or manage appointments.",
+          }}
+          replace
+        />
+      );
+    }
     return <Navigate to="/" replace />;
   }
 

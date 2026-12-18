@@ -42,8 +42,8 @@ const resolveEmergencyDepartment = async (req) => {
   return emg.departmentId || null;
 };
 
-router.post("/", optionalAuth, createEmergencyRequest);
-router.get("/track/:code", trackEmergencyByCode);
+router.post("/", authenticateJWT, authorizeRoles("patient"), createEmergencyRequest);
+router.get("/track/:code", authenticateJWT, trackEmergencyByCode);
 
 router.get(
   "/my",

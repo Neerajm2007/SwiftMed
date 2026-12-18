@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import DepartmentAdminLayout from "../layouts/DepartmentAdminLayout";
+import PasswordInput from "../components/PasswordInput";
 import {
   addDeptDoctorApi,
   deleteDeptDoctorApi,
@@ -145,8 +146,7 @@ export default function DepartmentDoctorsPage() {
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
               className="px-3.5 py-2.5 rounded-md border border-outline-variant text-body-md"
             />
-            <input
-              type="password"
+            <PasswordInput
               required
               minLength={8}
               placeholder="Password (min 8 chars) *"

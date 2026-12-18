@@ -1,6 +1,10 @@
 import { Router } from "express";
 import {
+  addEmergencyContact,
+  deleteEmergencyContact,
+  getEmergencyContacts,
   getPatientProfile,
+  updateEmergencyContact,
   updatePatientProfile,
 } from "../controllers/clinicalController.js";
 import {
@@ -14,5 +18,9 @@ router.use(authenticateJWT, authorizeRoles("patient"));
 
 router.get("/profile", getPatientProfile);
 router.patch("/profile", updatePatientProfile);
+router.get("/emergency-contacts", getEmergencyContacts);
+router.post("/emergency-contacts", addEmergencyContact);
+router.patch("/emergency-contacts/:contactId", updateEmergencyContact);
+router.delete("/emergency-contacts/:contactId", deleteEmergencyContact);
 
 export default router;

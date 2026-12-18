@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import PasswordInput from "../components/PasswordInput";
 
 export default function PatientRegisterPage() {
   const [form, setForm] = useState({
@@ -208,14 +209,12 @@ export default function PatientRegisterPage() {
               <span className="font-label text-label-lg text-on-surface">
                 Password *
               </span>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={8}
                 value={form.password}
                 onChange={updateField("password")}
                 placeholder="Min. 8 characters"
-                className="px-4 py-3 rounded-md border border-outline-variant font-body text-body-md focus:border-primary focus:outline-none"
               />
             </label>
           </div>

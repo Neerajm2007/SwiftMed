@@ -7,6 +7,7 @@ import MedicalRecord from "../models/MedicalRecord.js";
 import Patient from "../models/Patient.js";
 import Prescription from "../models/Prescription.js";
 import User from "../models/User.js";
+import { normalizeIndianPhone } from "../services/smsService.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 
 const PRIVATE_RECORDS_DIR = path.resolve(
@@ -306,6 +307,191 @@ export const updatePatientProfile = async (req, res, next) => {
       success: true,
       message: "Patient profile updated.",
       data: patient,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const mergeGuardianIntoContacts = (patient) => {
+  const list = (patient.emergencyContacts || []).map((c) => ({
+    _id: c._id,
+    name: c.name,
+    relationship: c.relationship,
+    phone: c.phone,
+    isGuardian: false,
+  }));
+
+  if (patient.guardian?.phone) {
+    const gPhone = normalizeIndianPhone(patient.guardian.phone) || patient.guardian.phone;
+    const alreadyPresent = list.some(
+      (c) => (normalizeIndianPhone(c.phone) || c.phone) === gPhone
+    );
+    if (!alreadyPresent) {
+      list.unshift({
+        _id: "guardian-profile",
+        name: patient.guardian.name || "Guardian",
+        relationship: patient.guardian.relationship || "Guardian",
+        phone: gPhone,
+        isGuardian: true,
+      });
+    }
+  }
+  return list;
+};
+
+/**
+ * GET /api/v1/patients/emergency-contacts
+ */
+export const getEmergencyContacts = async (req, res, next) => {
+  try {
+    const patient = await Patient.findOne({ userId: req.user.userId }).lean();
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        message: "Patient profile not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: mergeGuardianIntoContacts(patient),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * POST /api/v1/patients/emergency-contacts
+ */
+export const addEmergencyContact = async (req, res, next) => {
+  try {
+    const { name, relationship, phone } = req.body;
+    if (!name || !relationship || !phone) {
+      return res.status(400).json({
+        success: false,
+        message: "Contact name, relationship, and Indian mobile number are required.",
+      });
+    }
+
+    const normalizedPhone = normalizeIndianPhone(phone);
+    if (!normalizedPhone) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid 10-digit Indian mobile number (starting with 6-9).",
+      });
+    }
+
+    const patient = await Patient.findOne({ userId: req.user.userId });
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        message: "Patient profile not found.",
+      });
+    }
+
+    const duplicate = (patient.emergencyContacts || []).some(
+      (c) => normalizeIndianPhone(c.phone) === normalizedPhone
+    );
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: "This mobile number is already saved in your emergency contacts.",
+      });
+    }
+
+    patient.emergencyContacts.push({
+      name: String(name).trim(),
+      relationship: String(relationship).trim(),
+      phone: normalizedPhone,
+    });
+    await patient.save();
+
+    return res.status(201).json({
+      success: true,
+      message: "Emergency contact added.",
+      data: mergeGuardianIntoContacts(patient.toObject()),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * PATCH /api/v1/patients/emergency-contacts/:contactId
+ */
+export const updateEmergencyContact = async (req, res, next) => {
+  try {
+    const { name, relationship, phone } = req.body;
+    const patient = await Patient.findOne({ userId: req.user.userId });
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        message: "Patient profile not found.",
+      });
+    }
+
+    const contact = patient.emergencyContacts.id(req.params.contactId);
+    if (!contact) {
+      return res.status(404).json({
+        success: false,
+        message: "Emergency contact not found.",
+      });
+    }
+
+    if (phone !== undefined) {
+      const normalizedPhone = normalizeIndianPhone(phone);
+      if (!normalizedPhone) {
+        return res.status(400).json({
+          success: false,
+          message: "Please enter a valid 10-digit Indian mobile number (starting with 6-9).",
+        });
+      }
+      contact.phone = normalizedPhone;
+    }
+    if (name !== undefined) contact.name = String(name).trim();
+    if (relationship !== undefined) contact.relationship = String(relationship).trim();
+
+    await patient.save();
+    return res.status(200).json({
+      success: true,
+      message: "Emergency contact updated.",
+      data: mergeGuardianIntoContacts(patient.toObject()),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * DELETE /api/v1/patients/emergency-contacts/:contactId
+ */
+export const deleteEmergencyContact = async (req, res, next) => {
+  try {
+    const patient = await Patient.findOne({ userId: req.user.userId });
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        message: "Patient profile not found.",
+      });
+    }
+
+    const contact = patient.emergencyContacts.id(req.params.contactId);
+    if (!contact) {
+      return res.status(404).json({
+        success: false,
+        message: "Emergency contact not found.",
+      });
+    }
+
+    contact.deleteOne();
+    await patient.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Emergency contact deleted.",
+      data: mergeGuardianIntoContacts(patient.toObject()),
     });
   } catch (error) {
     return next(error);

@@ -70,7 +70,10 @@ app.use(
       const normalized = origin.replace(/\/+$/, "");
       if (
         allowedOrigins.includes(normalized) ||
-        normalized.endsWith(".onrender.com")
+        normalized.endsWith(".onrender.com") ||
+        normalized.endsWith(".replit.app") ||
+        normalized.endsWith(".replit.dev") ||
+        normalized.endsWith(".repl.co")
       ) {
         return callback(null, true);
       }

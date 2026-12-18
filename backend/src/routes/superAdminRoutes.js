@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createAndAssignDepartmentAdmin,
   createDepartment,
+  createDoctorGlobal,
   createHospital,
   getAllAppointmentsGlobal,
   getAllDepartmentAdmins,
@@ -42,6 +43,7 @@ router.patch("/department-admins/:id/reassign", reassignDepartmentAdmin);
 router.patch("/department-admins/:id/status", toggleDepartmentAdminStatus);
 
 router.get("/doctors", getAllDoctorsGlobal);
+router.post("/doctors", createDoctorGlobal);
 router.patch("/doctors/:id/status", toggleDoctorStatusGlobal);
 router.get("/patients", getAllPatientsGlobal);
 router.get("/appointments", getAllAppointmentsGlobal);

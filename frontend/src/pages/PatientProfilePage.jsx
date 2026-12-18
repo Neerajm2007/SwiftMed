@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 import PatientLayout from "../layouts/PatientLayout";
 import { useAuth } from "../context/AuthContext";
 import {
+  addEmergencyContactApi,
+  deleteEmergencyContactApi,
+  getEmergencyContactsApi,
   getPatientProfileApi,
+  updateEmergencyContactApi,
   updatePatientProfileApi,
 } from "../services/api";
 
@@ -29,12 +33,24 @@ export default function PatientProfilePage() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
+  const [contacts, setContacts] = useState([]);
+  const [contactForm, setContactForm] = useState({ name: "", relationship: "", phone: "" });
+  const [editingId, setEditingId] = useState("");
+  const [contactBusy, setContactBusy] = useState(false);
+
+  const loadContacts = async () => {
+    try {
+      const res = await getEmergencyContactsApi();
+      setContacts(res.data || []);
+    } catch {}
+  };
 
   useEffect(() => {
-    getPatientProfileApi()
-      .then((res) => {
+    Promise.all([getPatientProfileApi(), getEmergencyContactsApi()])
+      .then(([res, cRes]) => {
         const u = res.data?.user || {};
         const p = res.data?.patient || {};
+        setContacts(cRes.data || []);
         setForm({
           name: u.name || "",
           phone: u.phone || "",
@@ -58,6 +74,38 @@ export default function PatientProfilePage() {
       .catch(() => setError("Failed to load profile."))
       .finally(() => setLoading(false));
   }, []);
+
+  const handleSaveContact = async (e) => {
+    e.preventDefault();
+    setMsg("");
+    setError("");
+    setContactBusy(true);
+    try {
+      const res = editingId
+        ? await updateEmergencyContactApi(editingId, contactForm)
+        : await addEmergencyContactApi(contactForm);
+      setContacts(res.data || []);
+      setContactForm({ name: "", relationship: "", phone: "" });
+      setEditingId("");
+      setMsg(editingId ? "Emergency contact updated." : "Emergency contact added.");
+    } catch (err) {
+      setError(err?.response?.data?.message || "Failed to save emergency contact.");
+    } finally {
+      setContactBusy(false);
+    }
+  };
+
+  const handleDeleteContact = async (id) => {
+    setMsg("");
+    setError("");
+    try {
+      const res = await deleteEmergencyContactApi(id);
+      setContacts(res.data || []);
+      setMsg("Emergency contact removed.");
+    } catch (err) {
+      setError(err?.response?.data?.message || "Failed to delete emergency contact.");
+    }
+  };
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -108,6 +156,7 @@ export default function PatientProfilePage() {
       {loading ? (
         <p className="text-body-md text-on-surface-variant">Loading profile...</p>
       ) : (
+        <>
         <form
           onSubmit={handleSave}
           className="bg-surface rounded-xl border border-outline-variant p-6 shadow-sm space-y-6"
@@ -188,6 +237,113 @@ export default function PatientProfilePage() {
             {saving ? "Saving..." : "Save Profile"}
           </button>
         </form>
+
+        {/* Emergency Contacts Management */}
+        <section className="mt-6 bg-surface rounded-xl border border-outline-variant p-6 shadow-sm space-y-4">
+          <div>
+            <h2 className="font-headline text-title-lg text-on-surface">
+              Saved Emergency Contacts (India +91)
+            </h2>
+            <p className="text-body-md text-on-surface-variant">
+              All saved contacts receive SMS alerts with your live GPS Google Maps link when you trigger Emergency.
+            </p>
+          </div>
+
+          <form onSubmit={handleSaveContact} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <input
+              required
+              placeholder="Contact Name *"
+              value={contactForm.name}
+              onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+              className="px-3 py-2 rounded-md border border-outline-variant text-body-md"
+            />
+            <input
+              required
+              placeholder="Relationship (e.g. Spouse) *"
+              value={contactForm.relationship}
+              onChange={(e) => setContactForm({ ...contactForm, relationship: e.target.value })}
+              className="px-3 py-2 rounded-md border border-outline-variant text-body-md"
+            />
+            <input
+              required
+              placeholder="10-digit Indian Mobile *"
+              value={contactForm.phone}
+              onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+              className="px-3 py-2 rounded-md border border-outline-variant text-body-md"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={contactBusy}
+                className="flex-1 px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md disabled:opacity-60"
+              >
+                {contactBusy ? "Saving..." : editingId ? "Update" : "+ Add Contact"}
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId("");
+                    setContactForm({ name: "", relationship: "", phone: "" });
+                  }}
+                  className="px-3 py-2 rounded-md border border-outline-variant text-label-md"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          {contacts.length === 0 ? (
+            <p className="text-body-md text-on-surface-variant">
+              No emergency contacts saved yet. Add at least one contact above.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {contacts.map((c) => (
+                <div
+                  key={c._id}
+                  className="p-3 rounded-lg bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <p className="font-label text-label-lg text-on-surface">
+                      {c.name}{" "}
+                      <span className="text-label-sm text-primary">({c.relationship})</span>
+                      {c.isGuardian && (
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-primary-container text-primary text-[11px]">
+                          From Guardian Profile
+                        </span>
+                      )}
+                    </p>
+                    <p className="font-mono text-body-md text-on-surface-variant">{c.phone}</p>
+                  </div>
+                  {!c.isGuardian && (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(c._id);
+                          setContactForm({ name: c.name, relationship: c.relationship, phone: c.phone });
+                        }}
+                        className="px-3 py-1 rounded border border-outline-variant text-primary text-label-sm"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteContact(c._id)}
+                        className="px-3 py-1 rounded border border-emergency text-emergency text-label-sm"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+        </>
       )}
     </PatientLayout>
   );

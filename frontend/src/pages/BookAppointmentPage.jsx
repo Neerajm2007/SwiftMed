@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import PatientLayout from "../layouts/PatientLayout";
 import { useAuth } from "../context/AuthContext";
@@ -15,6 +15,7 @@ export default function BookAppointmentPage() {
   const { user } = useAuth();
 
   const [doctors, setDoctors] = useState([]);
+  const [selectedSpecialization, setSelectedSpecialization] = useState("");
   const [selectedDoctorId, setSelectedDoctorId] = useState(
     searchParams.get("doctorId") || ""
   );
@@ -33,13 +34,44 @@ export default function BookAppointmentPage() {
       .then((res) => {
         const list = res.data || [];
         setDoctors(list);
-        if (!selectedDoctorId && list.length > 0) {
-          setSelectedDoctorId(list[0]._id);
+        const paramDocId = searchParams.get("doctorId");
+        if (paramDocId) {
+          const matched = list.find((d) => d._id === paramDocId);
+          if (matched) {
+            setSelectedSpecialization(matched.specialization || "");
+            setSelectedDoctorId(matched._id);
+            return;
+          }
+        }
+        const uniqueSpecs = Array.from(
+          new Set(list.map((d) => d.specialization).filter(Boolean))
+        ).sort((a, b) => a.localeCompare(b));
+        if (uniqueSpecs.length > 0) {
+          const firstSpec = uniqueSpecs[0];
+          setSelectedSpecialization(firstSpec);
+          const firstDoc = list.find((d) => d.specialization === firstSpec);
+          if (firstDoc) setSelectedDoctorId(firstDoc._id);
         }
       })
       .catch(() => setError("Failed to load available doctors."))
       .finally(() => setLoadingDoctors(false));
-  }, [selectedDoctorId]);
+  }, [searchParams]);
+
+  const specializations = useMemo(
+    () =>
+      Array.from(
+        new Set(doctors.map((d) => d.specialization).filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b)),
+    [doctors]
+  );
+
+  const filteredDoctors = useMemo(
+    () =>
+      selectedSpecialization
+        ? doctors.filter((d) => d.specialization === selectedSpecialization)
+        : doctors,
+    [doctors, selectedSpecialization]
+  );
 
   useEffect(() => {
     if (!selectedDoctorId || !date) return;
@@ -136,23 +168,27 @@ export default function BookAppointmentPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="flex flex-col gap-1.5">
                 <span className="font-label text-label-lg text-on-surface">
-                  Select Doctor *
+                  1. Select Specialization *
                 </span>
                 <select
-                  value={selectedDoctorId}
-                  onChange={(e) => setSelectedDoctorId(e.target.value)}
+                  value={selectedSpecialization}
+                  onChange={(e) => {
+                    const nextSpec = e.target.value;
+                    setSelectedSpecialization(nextSpec);
+                    const matching = nextSpec
+                      ? doctors.filter((d) => d.specialization === nextSpec)
+                      : doctors;
+                    setSelectedDoctorId(matching[0]?._id || "");
+                  }}
                   disabled={loadingDoctors}
                   className="px-4 py-3 rounded-md border border-outline-variant font-body text-body-md focus:border-primary focus:outline-none"
                 >
-                  {doctors.length === 0 ? (
-                    <option value="">No verified doctors available</option>
-                  ) : (
-                    doctors.map((doc) => (
-                      <option key={doc._id} value={doc._id}>
-                        {doc.userId?.name} — {doc.specialization}
-                      </option>
-                    ))
-                  )}
+                  <option value="">All Specializations</option>
+                  {specializations.map((spec) => (
+                    <option key={spec} value={spec}>
+                      {spec}
+                    </option>
+                  ))}
                 </select>
               </label>
 
@@ -168,6 +204,58 @@ export default function BookAppointmentPage() {
                   className="px-4 py-3 rounded-md border border-outline-variant font-body text-body-md focus:border-primary focus:outline-none"
                 />
               </label>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <span className="font-label text-label-lg text-on-surface">
+                2. Select Doctor ({filteredDoctors.length} available) *
+              </span>
+              {loadingDoctors ? (
+                <p className="text-body-md text-on-surface-variant">
+                  Loading doctors...
+                </p>
+              ) : filteredDoctors.length === 0 ? (
+                <p className="text-body-md text-on-surface-variant">
+                  No verified doctors found for this specialization.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {filteredDoctors.map((doc) => {
+                    const isSelected = doc._id === selectedDoctorId;
+                    return (
+                      <button
+                        key={doc._id}
+                        type="button"
+                        onClick={() => setSelectedDoctorId(doc._id)}
+                        className={`p-3.5 rounded-lg border text-left transition-colors ${
+                          isSelected
+                            ? "border-primary bg-primary-container/60"
+                            : "border-outline-variant bg-surface-container-low hover:border-primary"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-headline text-label-lg text-on-surface">
+                            {doc.userId?.name}
+                          </p>
+                          <span className="font-mono text-label-sm text-primary">
+                            &#8377;{doc.consultationFee}
+                          </span>
+                        </div>
+                        <p className="font-label text-label-sm text-primary">
+                          {doc.specialization}
+                        </p>
+                        <p className="text-label-sm text-on-surface-variant mt-0.5">
+                          {doc.hospitalId?.name}
+                          {doc.hospitalId?.address?.city
+                            ? `, ${doc.hospitalId.address.city}`
+                            : ""}{" "}
+                          &middot; {doc.experienceYears ?? 0} yrs
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-2">

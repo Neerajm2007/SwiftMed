@@ -1,16 +1,17 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import PasswordInput from "../components/PasswordInput";
 
 export default function PatientLoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const location = useLocation();
+  const [error, setError] = useState(location.state?.roleMessage || "");
   const [submitting, setSubmitting] = useState(false);
 
   const { login, logout } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
   const redirectTo = location.state?.from?.pathname
     ? `${location.state.from.pathname}${location.state.from.search || ""}`
     : "/patient/dashboard";
@@ -106,13 +107,11 @@ export default function PatientLoginPage() {
               <span className="font-label text-label-lg text-on-surface">
                 Password
               </span>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter your password"
-                className="px-4 py-3 rounded-md border border-outline-variant font-body text-body-md focus:border-primary focus:outline-none"
               />
             </label>
 

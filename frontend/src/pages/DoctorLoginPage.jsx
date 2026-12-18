@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import PasswordInput from "../components/PasswordInput";
 
 export default function DoctorLoginPage() {
   const [email, setEmail] = useState("");
@@ -103,13 +104,11 @@ export default function DoctorLoginPage() {
               <span className="font-label text-label-lg text-on-surface">
                 Password
               </span>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter your password"
-                className="px-4 py-3 rounded-md border border-outline-variant font-body text-body-md focus:border-primary focus:outline-none"
               />
             </label>
 

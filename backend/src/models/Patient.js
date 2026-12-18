@@ -37,6 +37,24 @@ const patientSchema = new mongoose.Schema(
       alternatePhone: { type: String, trim: true },
       address: { type: String, trim: true },
     },
+    emergencyContacts: {
+      type: [
+        {
+          name: { type: String, required: true, trim: true },
+          relationship: { type: String, required: true, trim: true },
+          phone: {
+            type: String,
+            required: true,
+            trim: true,
+            match: [
+              /^(?:\+91|91|0)?[6-9]\d{9}$/,
+              "Please enter a valid 10-digit Indian mobile number",
+            ],
+          },
+        },
+      ],
+      default: [],
+    },
     medicalHistory: {
       allergies: { type: [String], default: [] },
       chronicConditions: { type: [String], default: [] },
