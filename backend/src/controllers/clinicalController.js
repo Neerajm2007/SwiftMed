@@ -7,7 +7,7 @@ import MedicalRecord from "../models/MedicalRecord.js";
 import Patient from "../models/Patient.js";
 import Prescription from "../models/Prescription.js";
 import User from "../models/User.js";
-import { normalizeIndianPhone } from "../services/smsService.js";
+import { normalizeIndianPhone } from "../utils/phone.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 
 const PRIVATE_RECORDS_DIR = path.resolve(
@@ -42,12 +42,21 @@ export const getMyPrescriptions = async (req, res, next) => {
         path: "doctorId",
         select: "specialization qualifications registrationNumber userId hospitalId departmentId",
         populate: [
-          { path: "userId", select: "name" },
-          { path: "hospitalId", select: "name address" },
-          { path: "departmentId", select: "name" },
+          { path: "userId", select: "name email phone" },
+          { path: "hospitalId", select: "name address contact" },
+          { path: "departmentId", select: "name code" },
         ],
       })
-      .populate("appointmentId", "bookingCode appointmentDate timeSlot")
+      .populate({
+        path: "patientId",
+        select: "dob gender bloodGroup address userId",
+        populate: { path: "userId", select: "name email phone" },
+      })
+      .populate(
+        "consultationId",
+        "vitals chiefComplaints symptoms observations diagnosis consultedAt"
+      )
+      .populate("appointmentId", "bookingCode appointmentDate timeSlot hospitalId")
       .sort({ issuedAt: -1 })
       .lean();
 
@@ -319,6 +328,7 @@ const mergeGuardianIntoContacts = (patient) => {
     name: c.name,
     relationship: c.relationship,
     phone: c.phone,
+    isPrimary: Boolean(c.isPrimary),
     isGuardian: false,
   }));
 
@@ -328,15 +338,26 @@ const mergeGuardianIntoContacts = (patient) => {
       (c) => (normalizeIndianPhone(c.phone) || c.phone) === gPhone
     );
     if (!alreadyPresent) {
-      list.unshift({
+      list.push({
         _id: "guardian-profile",
         name: patient.guardian.name || "Guardian",
         relationship: patient.guardian.relationship || "Guardian",
         phone: gPhone,
+        isPrimary: false,
         isGuardian: true,
       });
     }
   }
+
+  // Ensure exactly one effective primary contact and sort primary first
+  const hasExplicitPrimary = list.some((c) => c.isPrimary);
+  if (!hasExplicitPrimary && list.length > 0) {
+    const firstGuardianIdx = list.findIndex((c) => c.isGuardian);
+    const defaultIdx = list.length === 1 || firstGuardianIdx === -1 ? 0 : firstGuardianIdx;
+    list[defaultIdx].isPrimary = true;
+  }
+
+  list.sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
   return list;
 };
 
@@ -367,11 +388,19 @@ export const getEmergencyContacts = async (req, res, next) => {
  */
 export const addEmergencyContact = async (req, res, next) => {
   try {
-    const { name, relationship, phone } = req.body;
-    if (!name || !relationship || !phone) {
+    const { name, relationship, phone, email, isPrimary } = req.body;
+    if (!name || !String(name).trim() || !relationship || !String(relationship).trim() || !phone) {
       return res.status(400).json({
         success: false,
         message: "Contact name, relationship, and Indian mobile number are required.",
+      });
+    }
+
+    const cleanedEmail = email ? String(email).trim().toLowerCase() : "";
+    if (cleanedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address or leave it blank.",
       });
     }
 
@@ -401,16 +430,23 @@ export const addEmergencyContact = async (req, res, next) => {
       });
     }
 
+    const shouldBePrimary =
+      Boolean(isPrimary) || patient.emergencyContacts.length === 0;
+
     patient.emergencyContacts.push({
       name: String(name).trim(),
       relationship: String(relationship).trim(),
       phone: normalizedPhone,
+      ...(cleanedEmail ? { email: cleanedEmail } : {}),
+      isPrimary: shouldBePrimary,
     });
     await patient.save();
 
     return res.status(201).json({
       success: true,
-      message: "Emergency contact added.",
+      message: shouldBePrimary
+        ? "Emergency contact added and set as primary."
+        : "Emergency contact added.",
       data: mergeGuardianIntoContacts(patient.toObject()),
     });
   } catch (error) {
@@ -423,7 +459,7 @@ export const addEmergencyContact = async (req, res, next) => {
  */
 export const updateEmergencyContact = async (req, res, next) => {
   try {
-    const { name, relationship, phone } = req.body;
+    const { name, relationship, phone, email, isPrimary } = req.body;
     const patient = await Patient.findOne({ userId: req.user.userId });
     if (!patient) {
       return res.status(404).json({
@@ -448,15 +484,61 @@ export const updateEmergencyContact = async (req, res, next) => {
           message: "Please enter a valid 10-digit Indian mobile number (starting with 6-9).",
         });
       }
+      const duplicate = patient.emergencyContacts.some(
+        (c) =>
+          String(c._id) !== String(contact._id) &&
+          normalizeIndianPhone(c.phone) === normalizedPhone
+      );
+      if (duplicate) {
+        return res.status(409).json({
+          success: false,
+          message: "This mobile number is already saved in another emergency contact.",
+        });
+      }
       contact.phone = normalizedPhone;
     }
-    if (name !== undefined) contact.name = String(name).trim();
-    if (relationship !== undefined) contact.relationship = String(relationship).trim();
+    if (name !== undefined) {
+      const trimmedName = String(name).trim();
+      if (!trimmedName) {
+        return res.status(400).json({
+          success: false,
+          message: "Contact name cannot be empty.",
+        });
+      }
+      contact.name = trimmedName;
+    }
+    if (relationship !== undefined) {
+      const trimmedRel = String(relationship).trim();
+      if (!trimmedRel) {
+        return res.status(400).json({
+          success: false,
+          message: "Relationship cannot be empty.",
+        });
+      }
+      contact.relationship = trimmedRel;
+    }
+    if (email !== undefined) {
+      const cleanedEmail = String(email || "").trim().toLowerCase();
+      if (cleanedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+        return res.status(400).json({
+          success: false,
+          message: "Please enter a valid email address or leave it blank.",
+        });
+      }
+      contact.email = cleanedEmail || undefined;
+    }
+    if (typeof isPrimary === "boolean") {
+      contact.isPrimary = isPrimary;
+    }
 
     await patient.save();
     return res.status(200).json({
       success: true,
-      message: "Emergency contact updated.",
+      message: isPrimary === true
+        ? "Contact marked as primary."
+        : isPrimary === false
+        ? "Primary status removed from contact."
+        : "Emergency contact updated.",
       data: mergeGuardianIntoContacts(patient.toObject()),
     });
   } catch (error) {
@@ -485,7 +567,15 @@ export const deleteEmergencyContact = async (req, res, next) => {
       });
     }
 
+    const wasPrimary = Boolean(contact.isPrimary);
     contact.deleteOne();
+    if (
+      wasPrimary &&
+      patient.emergencyContacts.length > 0 &&
+      !patient.emergencyContacts.some((c) => c.isPrimary)
+    ) {
+      patient.emergencyContacts[0].isPrimary = true;
+    }
     await patient.save();
 
     return res.status(200).json({

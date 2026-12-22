@@ -31,3 +31,45 @@
   direction: ltr;
   vertical-align: middle;
 }
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #172b4d !important;
+  }
+
+  .no-print,
+  aside,
+  nav,
+  header:not(.rx-print-sheet header) {
+    display: none !important;
+  }
+
+  .rx-print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+  }
+
+  .break-inside-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .rx-print-sheet table thead {
+    display: table-header-group;
+  }
+
+  .rx-print-sheet table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

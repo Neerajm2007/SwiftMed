@@ -45,6 +45,8 @@ const emergencyRequestSchema = new mongoose.Schema(
       manualAddress: { type: String, trim: true },
       mapsUrl: { type: String, trim: true },
       isGps: { type: Boolean, default: false },
+      capturedAt: { type: Date },
+      accuracy: { type: Number, min: 0 },
     },
     adminNotified: {
       type: Boolean,
@@ -53,24 +55,73 @@ const emergencyRequestSchema = new mongoose.Schema(
     adminNotifiedAt: {
       type: Date,
     },
-    smsDeliveries: {
-      type: [
-        {
-          name: { type: String, trim: true },
-          relationship: { type: String, trim: true },
-          phone: { type: String, trim: true },
-          status: {
-            type: String,
-            enum: ["SENT", "FAILED", "NOT_CONFIGURED"],
-            required: true,
+    emailAlert: {
+      status: {
+        type: String,
+        enum: ["not_configured", "no_recipients", "sent", "partial", "failed"],
+        default: "no_recipients",
+      },
+      usedFallback: { type: Boolean, default: false },
+      sentTo: { type: [String], default: [] },
+      sentAt: { type: Date },
+      message: { type: String, trim: true },
+    },
+    smsAlert: {
+      status: {
+        type: String,
+        enum: [
+          "not_configured",
+          "no_recipients",
+          "pending",
+          "sending",
+          "accepted",
+          "partial",
+          "failed",
+          "delivered",
+        ],
+        default: "not_configured",
+      },
+      queuedTo: { type: [String], default: [] },
+      acceptedTo: { type: [String], default: [] },
+      providerRequestId: { type: String, trim: true },
+      sentAt: { type: Date },
+      message: { type: String, trim: true },
+    },
+    fcmAlert: {
+      status: {
+        type: String,
+        enum: ["not_configured", "no_tokens", "sent", "partial", "failed"],
+        default: "no_tokens",
+      },
+      sentCount: { type: Number, default: 0 },
+      failedCount: { type: Number, default: 0 },
+      removedTokens: { type: Number, default: 0 },
+      sentAt: { type: Date },
+      message: { type: String, trim: true },
+    },
+    liveTracking: {
+      status: {
+        type: String,
+        enum: ["inactive", "active", "stopped", "unavailable"],
+        default: "inactive",
+      },
+      tokenHash: { type: String, select: false },
+      expiresAt: { type: Date },
+      startedAt: { type: Date },
+      stoppedAt: { type: Date },
+      lastUpdatedAt: { type: Date },
+      updateCount: { type: Number, default: 0 },
+      history: {
+        type: [
+          {
+            lat: { type: Number, min: -90, max: 90, required: true },
+            lng: { type: Number, min: -180, max: 180, required: true },
+            accuracy: { type: Number, min: 0 },
+            recordedAt: { type: Date, default: Date.now },
           },
-          provider: { type: String, trim: true },
-          messageId: { type: String, trim: true },
-          error: { type: String, trim: true },
-          attemptedAt: { type: Date, default: Date.now },
-        },
-      ],
-      default: [],
+        ],
+        default: [],
+      },
     },
     ambulanceId: {
       type: mongoose.Schema.Types.ObjectId,

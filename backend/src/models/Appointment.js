@@ -57,8 +57,31 @@ const appointmentSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ["Pending", "Successful", "Failed", "Refunded"],
+      enum: ["Pending", "Payment Due", "Successful", "Failed", "Refunded"],
       default: "Pending",
+    },
+    consultationFee: {
+      type: Number,
+      min: [0, "Consultation fee cannot be negative"],
+    },
+    completedAt: {
+      type: Date,
+    },
+    patientSnapshot: {
+      fullName: { type: String, trim: true, maxlength: 120 },
+      age: { type: Number, min: 0, max: 150 },
+      gender: { type: String, enum: ["Male", "Female", "Other", ""] },
+      bloodGroup: {
+        type: String,
+        enum: ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", ""],
+      },
+      dob: { type: Date },
+      phone: { type: String, trim: true, maxlength: 20 },
+      patientCode: { type: String, trim: true, maxlength: 40 },
+      allergies: { type: [String], default: [] },
+      chronicConditions: { type: [String], default: [] },
+      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      updatedAt: { type: Date },
     },
   },
   {

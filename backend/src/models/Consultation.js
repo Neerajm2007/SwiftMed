@@ -31,6 +31,10 @@ const consultationSchema = new mongoose.Schema(
       required: [true, "Chief complaints are required"],
       trim: true,
     },
+    symptoms: {
+      type: String,
+      trim: true,
+    },
     observations: {
       type: String,
       trim: true,

@@ -1,166 +1,274 @@
-/**
- * Real SMS Delivery Service for India (Twilio & MSG91).
- * Never pretends an SMS was sent if provider credentials are missing or delivery fails.
- */
+import crypto from "node:crypto";
+import SmsQueueItem from "../models/SmsQueueItem.js";
 
-const isConfigured = (val) =>
-  Boolean(val) && !String(val).startsWith("replace_with_");
-
-export const normalizeIndianPhone = (rawPhone) => {
-  const digits = String(rawPhone || "").replace(/\D/g, "");
-  let tenDigit = "";
-  if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
-    tenDigit = digits;
-  } else if (digits.length === 12 && digits.startsWith("91") && /^[6-9]\d{9}$/.test(digits.slice(2))) {
-    tenDigit = digits.slice(2);
-  } else if (digits.length === 11 && digits.startsWith("0") && /^[6-9]\d{9}$/.test(digits.slice(1))) {
-    tenDigit = digits.slice(1);
-  }
-  if (!tenDigit) return null;
-  return `+91${tenDigit}`;
+const isConfiguredValue = (val) => {
+  const s = String(val || "").trim();
+  return Boolean(s) && !s.startsWith("replace_with_");
 };
 
-export const buildEmergencySmsBody = ({
+export const getAndroidSmsGatewayConfig = () => {
+  const gatewayUrl = (process.env.ANDROID_SMS_GATEWAY_URL || "").trim().replace(/\/+$/, "");
+  const gatewayToken = (process.env.ANDROID_SMS_GATEWAY_TOKEN || "").trim();
+  const configured = isConfiguredValue(gatewayUrl) && isConfiguredValue(gatewayToken);
+  return { gatewayUrl, gatewayToken, configured };
+};
+
+export const verifyGatewayAuthHeader = (authHeader = "") => {
+  const { gatewayToken } = getAndroidSmsGatewayConfig();
+  if (!isConfiguredValue(gatewayToken)) return false;
+
+  const provided = String(authHeader || "")
+    .replace(/^Bearer\s+/i, "")
+    .trim();
+  if (!provided) return false;
+
+  const a = Buffer.from(gatewayToken);
+  const b = Buffer.from(provided);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+};
+
+/**
+ * Normalizes an Indian mobile number to E.164 (+91XXXXXXXXXX).
+ * Returns "" if invalid.
+ */
+export const formatIndianMobileForGateway = (rawPhone) => {
+  const digits = String(rawPhone || "").replace(/\D/g, "");
+  if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
+    return `+91${digits}`;
+  }
+  if (
+    digits.length === 12 &&
+    digits.startsWith("91") &&
+    /^[6-9]\d{9}$/.test(digits.slice(2))
+  ) {
+    return `+${digits}`;
+  }
+  if (
+    digits.length === 11 &&
+    digits.startsWith("0") &&
+    /^[6-9]\d{9}$/.test(digits.slice(1))
+  ) {
+    return `+91${digits.slice(1)}`;
+  }
+  return "";
+};
+
+export const buildEmergencySmsMessage = ({
   patientName,
-  patientPhone,
+  emergencyType,
+  requestCode,
   mapsUrl,
   manualAddress,
-  timestamp,
+  capturedAt,
 }) => {
-  const locationLine = mapsUrl
-    ? `Current Location: ${mapsUrl}`
-    : `Location: ${manualAddress || "Unavailable"}`;
-
+  const timeIst = new Date(capturedAt || Date.now()).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const locationPart = mapsUrl || manualAddress || "Location unavailable";
   return [
-    "EMERGENCY ALERT - SwiftMed",
-    "",
-    `Patient: ${patientName}`,
-    `Phone: ${patientPhone}`,
-    "Emergency: The patient needs immediate assistance.",
-    "",
-    locationLine,
-    "",
-    `Time: ${new Date(timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`,
-    "",
-    "Please contact the patient immediately.",
+    "EMERGENCY SOS - SwiftMed",
+    `Patient: ${patientName || "Patient"}`,
+    `Type: ${emergencyType || "Medical Emergency"}`,
+    `Ref ID: ${requestCode || "N/A"}`,
+    `Location: ${locationPart}`,
+    `Time: ${timeIst}`,
   ].join("\n");
 };
 
-const sendViaTwilio = async (toE164, body) => {
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  const from = process.env.TWILIO_FROM_NUMBER;
+/**
+ * Queues emergency SMS items in MongoDB (duplicate-safe per requestCode + recipient)
+ * and attempts immediate authenticated push to the dedicated Android SMS gateway
+ * if configured. Never fakes delivery — only reports pending / sending / accepted / failed / delivered.
+ */
+export const dispatchEmergencySmsViaAndroidGateway = async ({
+  emergencyId,
+  phones = [],
+  requestCode,
+  patientName,
+  emergencyType,
+  mapsUrl,
+  manualAddress,
+  capturedAt,
+  mockTransport = null, // Optional test hook (never used in production)
+}) => {
+  const recipients = [
+    ...new Set(phones.map(formatIndianMobileForGateway).filter(Boolean)),
+  ];
 
-  const auth = Buffer.from(`${sid}:${token}`).toString("base64");
-  const params = new URLSearchParams({ To: toE164, From: from, Body: body });
-
-  const res = await fetch(
-    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${auth}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: params.toString(),
-    }
-  );
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.message || `Twilio error (${res.status})`);
+  if (recipients.length === 0) {
+    return {
+      status: "no_recipients",
+      configured: getAndroidSmsGatewayConfig().configured,
+      queued: [],
+      accepted: [],
+      failed: [],
+      message: "No valid Indian emergency contact phone numbers available.",
+    };
   }
-  return { provider: "TWILIO", messageId: data.sid };
-};
 
-const sendViaMsg91 = async (toE164, body) => {
-  const authKey = process.env.MSG91_AUTH_KEY;
-  const senderId = process.env.MSG91_SENDER_ID || "SWFTMD";
-  const mobile = toE164.replace(/^\+/, ""); // 91XXXXXXXXXX
-
-  const res = await fetch("https://api.msg91.com/api/v2/sendsms", {
-    method: "POST",
-    headers: {
-      authkey: authKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      sender: senderId,
-      route: "4",
-      country: "91",
-      sms: [{ message: body, to: [mobile] }],
-    }),
+  const message = buildEmergencySmsMessage({
+    patientName,
+    emergencyType,
+    requestCode,
+    mapsUrl,
+    manualAddress,
+    capturedAt,
   });
-  const data = await res.json();
-  if (!res.ok || data?.type === "error") {
-    throw new Error(data?.message || `MSG91 error (${res.status})`);
+
+  // Persist idempotently in SmsQueueItem (unique index on requestCode + recipient)
+  const queueItems = [];
+  for (const recipient of recipients) {
+    try {
+      const existing = await SmsQueueItem.findOne({ requestCode, recipient });
+      if (existing) {
+        queueItems.push(existing);
+        continue;
+      }
+      const created = await SmsQueueItem.create({
+        emergencyId,
+        requestCode,
+        recipient,
+        message,
+        status: "pending",
+      });
+      queueItems.push(created);
+    } catch (err) {
+      if (err?.code === 11000) {
+        const dup = await SmsQueueItem.findOne({ requestCode, recipient });
+        if (dup) queueItems.push(dup);
+      }
+    }
   }
-  return { provider: "MSG91", messageId: data?.message || "msg91-queued" };
-};
 
-export const sendEmergencySmsToContacts = async (contacts, smsParams) => {
-  const body = buildEmergencySmsBody(smsParams);
-  const hasTwilio =
-    isConfigured(process.env.TWILIO_ACCOUNT_SID) &&
-    isConfigured(process.env.TWILIO_AUTH_TOKEN) &&
-    isConfigured(process.env.TWILIO_FROM_NUMBER);
-  const hasMsg91 = isConfigured(process.env.MSG91_AUTH_KEY);
+  const cfg = getAndroidSmsGatewayConfig();
+  if (!cfg.configured && !mockTransport) {
+    return {
+      status: "not_configured",
+      configured: false,
+      queued: queueItems.map((i) => i.recipient),
+      accepted: [],
+      failed: [],
+      message:
+        "Android SMS gateway is not configured yet. SMS alerts are queued as pending (set ANDROID_SMS_GATEWAY_URL and ANDROID_SMS_GATEWAY_TOKEN in backend/.env).",
+    };
+  }
 
-  const results = [];
-  for (const contact of contacts) {
-    const normalized = normalizeIndianPhone(contact.phone);
-    if (!normalized) {
-      results.push({
-        name: contact.name,
-        relationship: contact.relationship || "Emergency Contact",
-        phone: contact.phone,
-        status: "FAILED",
-        provider: "NONE",
-        error: "Invalid Indian mobile number format.",
-        attemptedAt: new Date(),
-      });
+  const accepted = [];
+  const failed = [];
+  const pending = [];
+
+  for (const item of queueItems) {
+    // Do NOT retry an SMS already confirmed as submitted/accepted/delivered
+    if (item.status === "accepted" || item.status === "delivered") {
+      accepted.push(item.recipient);
       continue;
     }
 
-    if (!hasTwilio && !hasMsg91) {
-      results.push({
-        name: contact.name,
-        relationship: contact.relationship || "Emergency Contact",
-        phone: normalized,
-        status: "NOT_CONFIGURED",
-        provider: "NONE",
-        error:
-          "SMS provider credentials (Twilio or MSG91) are not configured on the server.",
-        attemptedAt: new Date(),
-      });
-      continue;
-    }
+    item.status = "sending";
+    item.attempts += 1;
+    await item.save();
 
     try {
-      const sent = hasTwilio
-        ? await sendViaTwilio(normalized, body)
-        : await sendViaMsg91(normalized, body);
+      let result;
+      if (mockTransport) {
+        result = await mockTransport({
+          queueId: item._id.toString(),
+          requestCode,
+          to: item.recipient,
+          message: item.message,
+        });
+      } else {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        const res = await fetch(`${cfg.gatewayUrl}/send`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${cfg.gatewayToken}`,
+            "X-Idempotency-Key": `${requestCode}:${item.recipient}`,
+          },
+          body: JSON.stringify({
+            queueId: item._id.toString(),
+            requestCode,
+            to: item.recipient,
+            message: item.message,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
 
-      results.push({
-        name: contact.name,
-        relationship: contact.relationship || "Emergency Contact",
-        phone: normalized,
-        status: "SENT",
-        provider: sent.provider,
-        messageId: sent.messageId,
-        attemptedAt: new Date(),
-      });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(body?.message || `Gateway returned HTTP ${res.status}`);
+        }
+        result = {
+          ok: true,
+          status: body?.status === "delivered" ? "delivered" : "accepted",
+          providerMessageId: body?.messageId || body?.id || null,
+        };
+      }
+
+      if (result?.ok) {
+        item.status = result.status === "delivered" ? "delivered" : "accepted";
+        item.providerMessageId = result.providerMessageId || undefined;
+        item.submittedAt = new Date();
+        if (item.status === "delivered") item.deliveredAt = new Date();
+        item.lastError = undefined;
+        await item.save();
+        accepted.push(item.recipient);
+      } else {
+        item.status = "failed";
+        item.lastError = result?.error || "Gateway rejected SMS.";
+        await item.save();
+        failed.push({ recipient: item.recipient, error: item.lastError });
+      }
     } catch (err) {
-      results.push({
-        name: contact.name,
-        relationship: contact.relationship || "Emergency Contact",
-        phone: normalized,
-        status: "FAILED",
-        provider: hasTwilio ? "TWILIO" : "MSG91",
-        error: err.message,
-        attemptedAt: new Date(),
-      });
+      // Gateway offline / unreachable -> leave safely in "pending" for later retry
+      const isNetworkOrTimeout =
+        err?.name === "AbortError" ||
+        err?.name === "TypeError" ||
+        /fetch|econn|enotfound|timeout|offline/i.test(String(err?.message || ""));
+
+      item.status = isNetworkOrTimeout ? "pending" : "failed";
+      item.lastError =
+        err?.name === "AbortError"
+          ? "Android SMS gateway timed out (kept pending)."
+          : String(err?.message || "Gateway error");
+      await item.save();
+
+      if (isNetworkOrTimeout) {
+        pending.push(item.recipient);
+      } else {
+        failed.push({ recipient: item.recipient, error: item.lastError });
+      }
     }
   }
 
-  return results;
+  let status = "pending";
+  if (accepted.length === queueItems.length) {
+    status = "accepted";
+  } else if (accepted.length > 0) {
+    status = "partial";
+  } else if (failed.length > 0 && pending.length === 0) {
+    status = "failed";
+  }
+
+  return {
+    status,
+    configured: cfg.configured || Boolean(mockTransport),
+    queued: pending,
+    accepted,
+    failed,
+    message:
+      status === "accepted"
+        ? `Android gateway accepted SMS for ${accepted.length} contact(s). Final carrier delivery awaits delivery report.`
+        : status === "partial"
+        ? `Android gateway accepted ${accepted.length} SMS; ${pending.length} pending, ${failed.length} failed.`
+        : status === "pending"
+        ? `Android SMS gateway offline — ${pending.length} SMS queued as pending for safe retry.`
+        : `Android SMS gateway failed for ${failed.length} contact(s).`,
+  };
 };

@@ -51,6 +51,15 @@ const patientSchema = new mongoose.Schema(
               "Please enter a valid 10-digit Indian mobile number",
             ],
           },
+          email: {
+            type: String,
+            trim: true,
+            lowercase: true,
+          },
+          isPrimary: {
+            type: Boolean,
+            default: false,
+          },
         },
       ],
       default: [],

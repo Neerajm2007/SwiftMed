@@ -188,6 +188,17 @@ export const updateDoctorAppointmentStatusApi = async (appointmentId, payload) =
   return data;
 };
 
+export const updateDoctorAppointmentPatientDetailsApi = async (
+  appointmentId,
+  payload
+) => {
+  const { data } = await api.patch(
+    `/doctor/appointments/${appointmentId}/patient-details`,
+    payload
+  );
+  return data;
+};
+
 export const saveDoctorConsultationApi = async (appointmentId, payload) => {
   const { data } = await api.post(
     `/doctor/appointments/${appointmentId}/consultation`,
@@ -198,6 +209,14 @@ export const saveDoctorConsultationApi = async (appointmentId, payload) => {
 
 export const createDoctorPrescriptionApi = async (appointmentId, payload) => {
   const { data } = await api.post(
+    `/doctor/appointments/${appointmentId}/prescription`,
+    payload
+  );
+  return data;
+};
+
+export const updateDoctorPrescriptionApi = async (appointmentId, payload) => {
+  const { data } = await api.patch(
     `/doctor/appointments/${appointmentId}/prescription`,
     payload
   );
@@ -359,6 +378,22 @@ export const trackEmergencyApi = async (code) => {
   return data;
 };
 
+export const updateEmergencyLocationApi = async (emergencyId, payload) => {
+  const { data } = await api.patch(`/emergencies/${emergencyId}/location`, payload);
+  return data;
+};
+
+export const stopEmergencyTrackingApi = async (emergencyId) => {
+  const { data } = await api.patch(`/emergencies/${emergencyId}/stop-tracking`);
+  return data;
+};
+
+export const getLiveTrackingApi = async (code, token = "") => {
+  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+  const { data } = await api.get(`/emergencies/live/${encodeURIComponent(code)}${qs}`);
+  return data;
+};
+
 export const getMyEmergenciesApi = async () => {
   const { data } = await api.get("/emergencies/my");
   return data;
@@ -404,7 +439,12 @@ export const getChatbotHistoryApi = async (sessionId) => {
   return data;
 };
 
-// Billing & Demo Payments
+// Billing & Post-Consultation Payments
+export const getPaymentConfigApi = async () => {
+  const { data } = await api.get("/payments/config");
+  return data;
+};
+
 export const getMyBillingApi = async () => {
   const { data } = await api.get("/payments/my");
   return data;
@@ -415,13 +455,41 @@ export const processDemoPaymentApi = async (payload) => {
   return data;
 };
 
-export const createRazorpayOrderApi = async (billId) => {
-  const { data } = await api.post("/payments/create-order", { billId });
+export const createPaymentOrderApi = async (billId, paymentMethod) => {
+  const { data } = await api.post("/payments/create-order", {
+    billId,
+    paymentMethod,
+  });
   return data;
 };
 
-export const verifyRazorpayPaymentApi = async (payload) => {
+export const verifyPaymentApi = async (payload) => {
   const { data } = await api.post("/payments/verify", payload);
+  return data;
+};
+
+export const recordPaymentFailureApi = async (payload) => {
+  const { data } = await api.post("/payments/record-failure", payload);
+  return data;
+};
+
+export const submitManualUpiPaymentApi = async (payload) => {
+  const { data } = await api.post("/payments/upi-manual/submit", payload);
+  return data;
+};
+
+export const getAdminUpiSubmissionsApi = async (status = "all") => {
+  const { data } = await api.get("/payments/admin/upi-submissions", {
+    params: { status },
+  });
+  return data;
+};
+
+export const verifyAdminUpiSubmissionApi = async (paymentId, payload) => {
+  const { data } = await api.patch(
+    `/payments/admin/upi-submissions/${paymentId}/verify`,
+    payload
+  );
   return data;
 };
 

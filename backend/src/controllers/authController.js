@@ -376,9 +376,21 @@ export const login = async (req, res, next) => {
         details: { expectedRole, actualRole: user.role },
       });
 
+      const actualLabel = ROLE_LABELS[user.role] || user.role;
+      const portalPaths = {
+        patient: "/login",
+        doctor: "/doctor/login",
+        department_admin: "/department-admin/login",
+        super_admin: "/super-admin/login",
+      };
+
       return res.status(403).json({
         success: false,
-        message: `Access denied. ${ROLE_LABELS[expectedRole]} credentials required.`,
+        message: `This email is registered as a ${actualLabel}, not a ${ROLE_LABELS[expectedRole]}. Please sign in on the ${actualLabel} Portal.`,
+        data: {
+          actualRole: user.role,
+          correctPortal: portalPaths[user.role] || "/portals",
+        },
       });
     }
 

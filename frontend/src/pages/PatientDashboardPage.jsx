@@ -7,12 +7,45 @@ import {
   getDoctorsApi,
   getDoctorSlotsApi,
   getMyAppointmentsApi,
+  getMyBillingApi,
   rescheduleAppointmentApi,
 } from "../services/api";
+
+const formatPayStatusLabel = (status) => {
+  switch (status) {
+    case "Successful":
+      return "PAID";
+    case "Payment Due":
+      return "PAYMENT DUE";
+    case "Failed":
+      return "FAILED";
+    case "Refunded":
+      return "REFUNDED";
+    default:
+      return "PENDING";
+  }
+};
+
+const payStatusBadgeCls = (label) => {
+  switch (label) {
+    case "PAID":
+      return "bg-accent-container text-on-accent-container";
+    case "PAYMENT DUE":
+      return "bg-warning-container text-on-warning-container";
+    case "FAILED":
+      return "bg-emergency-container text-on-emergency-container";
+    case "REFUNDED":
+      return "bg-secondary-container text-on-secondary-container";
+    default:
+      return "bg-surface-container-high text-on-surface-variant";
+  }
+};
 
 export default function PatientDashboardPage() {
   const { user, profile } = useAuth();
   const [appointments, setAppointments] = useState([]);
+  const [bills, setBills] = useState([]);
+  const [payments, setPayments] = useState([]);
   const [doctors, setDoctors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionMsg, setActionMsg] = useState("");
@@ -24,12 +57,15 @@ export default function PatientDashboardPage() {
   const loadDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const [apptRes, docRes] = await Promise.all([
+      const [apptRes, docRes, billRes] = await Promise.all([
         getMyAppointmentsApi(),
         getDoctorsApi(),
+        getMyBillingApi().catch(() => ({ data: { bills: [], payments: [] } })),
       ]);
       setAppointments(apptRes.data || []);
       setDoctors((docRes.data || []).slice(0, 4));
+      setBills(billRes.data?.bills || []);
+      setPayments(billRes.data?.payments || []);
     } catch {
       // Errors handled gracefully via empty state
     } finally {
@@ -101,10 +137,50 @@ export default function PatientDashboardPage() {
   const upcomingAppointments = appointments.filter(
     (a) => a.status === "Scheduled"
   );
+  const dueBills = bills.filter(
+    (b) =>
+      (b.status === "Payment Due" || b.status === "Unpaid") &&
+      (!b.appointmentId || b.appointmentId.status === "Completed")
+  );
 
   return (
     <PatientLayout title="Patient Overview">
       <div className="flex flex-col gap-6">
+        {/* Prominent Post-Consultation Payment Due Banner */}
+        {dueBills.length > 0 && (
+          <section className="rounded-xl bg-warning-container/80 border border-warning/40 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-warning text-on-warning font-label text-label-sm mb-1.5">
+                PAYMENT DUE
+              </span>
+              <h3 className="font-headline text-title-lg text-on-surface">
+                Consultation Completed — Payment Pending (&#8377;
+                {dueBills[0].totalAmount})
+              </h3>
+              <p className="font-body text-body-md text-on-surface-variant mt-0.5">
+                Doctor:{" "}
+                <strong>
+                  {dueBills[0].doctorId?.userId?.name || "Your Doctor"}
+                </strong>{" "}
+                &bull; Date:{" "}
+                {dueBills[0].appointmentId?.appointmentDate
+                  ? new Date(
+                      dueBills[0].appointmentId.appointmentDate
+                    ).toLocaleDateString("en-IN")
+                  : new Date(dueBills[0].createdAt).toLocaleDateString("en-IN")}{" "}
+                &bull; Bill:{" "}
+                <span className="font-mono">{dueBills[0].billNumber}</span>
+              </p>
+            </div>
+            <Link
+              to={`/patient/billing?pay=${dueBills[0]._id}`}
+              className="px-6 py-3 rounded-lg bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg text-center shrink-0 shadow-sm"
+            >
+              PAY NOW (&#8377;{dueBills[0].totalAmount})
+            </Link>
+          </section>
+        )}
+
         {/* Welcome & Profile Summary */}
         <section className="bg-surface rounded-xl border border-outline-variant p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
@@ -215,12 +291,20 @@ export default function PatientDashboardPage() {
                 Emergency Number directly.
               </p>
             </div>
-            <a
-              href="tel:112"
-              className="w-full py-2.5 px-4 rounded-md bg-emergency text-on-emergency font-label text-label-lg text-center hover:opacity-90"
-            >
-              Call 112 Now
-            </a>
+            <div className="flex flex-col gap-2">
+              <Link
+                to="/emergency"
+                className="w-full py-2.5 px-4 rounded-md bg-emergency text-on-emergency font-label text-label-lg text-center hover:opacity-90"
+              >
+                Open Emergency SOS
+              </Link>
+              <a
+                href="tel:112"
+                className="w-full py-2 px-4 rounded-md bg-surface text-emergency border border-emergency/40 font-label text-label-md text-center hover:bg-emergency/10"
+              >
+                Call 112 (Fallback)
+              </a>
+            </div>
           </div>
         </div>
 
@@ -246,12 +330,21 @@ export default function PatientDashboardPage() {
                     className="p-4 rounded-lg bg-surface-container-low border border-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div>
-                      <p className="font-label text-label-lg text-on-surface">
-                        {appt.doctorId?.userId?.name || "Doctor"} &middot;{" "}
-                        <span className="font-mono text-label-md text-primary">
-                          {appt.bookingCode}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-label text-label-lg text-on-surface">
+                          {appt.doctorId?.userId?.name || "Doctor"} &middot;{" "}
+                          <span className="font-mono text-label-md text-primary">
+                            {appt.bookingCode}
+                          </span>
+                        </p>
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-label text-[11px] ${payStatusBadgeCls(
+                            formatPayStatusLabel(appt.paymentStatus)
+                          )}`}
+                        >
+                          {formatPayStatusLabel(appt.paymentStatus)}
                         </span>
-                      </p>
+                      </div>
                       <p className="font-body text-body-md text-on-surface-variant">
                         {appt.departmentId?.name} &middot;{" "}
                         {appt.hospitalId?.name}
@@ -393,6 +486,129 @@ export default function PatientDashboardPage() {
             )}
           </section>
         </div>
+
+        {/* Payment History Section */}
+        <section className="bg-surface rounded-xl border border-outline-variant p-6 shadow-sm flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-headline text-title-lg text-on-surface">
+              Payment History
+            </h3>
+            <Link
+              to="/patient/billing"
+              className="font-label text-label-md text-primary hover:underline"
+            >
+              Open Billing &amp; Checkout
+            </Link>
+          </div>
+          {loading ? (
+            <p className="text-body-md text-on-surface-variant">
+              Loading payment history...
+            </p>
+          ) : bills.length === 0 ? (
+            <p className="text-body-md text-on-surface-variant">
+              No consultation bills yet. Payment requests appear here after your
+              doctor marks an appointment as Completed.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-body-md">
+                <thead>
+                  <tr className="border-b border-outline-variant text-label-md text-on-surface-variant">
+                    <th className="py-2.5 pr-4">Appointment ID</th>
+                    <th className="py-2.5 pr-4">Doctor</th>
+                    <th className="py-2.5 pr-4">Date</th>
+                    <th className="py-2.5 pr-4">Amount</th>
+                    <th className="py-2.5 pr-4">Status</th>
+                    <th className="py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bills.map((bill) => {
+                    const isPaid = bill.status === "Paid";
+                    const isCancelled = bill.status === "Cancelled";
+                    const isRefunded = bill.status === "Refunded";
+                    const isCompleted =
+                      !bill.appointmentId ||
+                      bill.appointmentId.status === "Completed";
+                    const badge = isPaid
+                      ? "PAID"
+                      : isCancelled
+                      ? "CANCELLED"
+                      : isRefunded
+                      ? "REFUNDED"
+                      : isCompleted
+                      ? "PAYMENT DUE"
+                      : "PENDING";
+                    const hasReceipt =
+                      isPaid &&
+                      payments.some(
+                        (p) =>
+                          (p.billId?._id === bill._id ||
+                            p.billId === bill._id) &&
+                          p.status === "Successful" &&
+                          p.receiptNumber
+                      );
+                    return (
+                      <tr
+                        key={bill._id}
+                        className="border-b border-outline-variant/60 last:border-b-0"
+                      >
+                        <td className="py-3 pr-4 font-mono text-label-md text-primary">
+                          {bill.appointmentId?.bookingCode || bill.billNumber}
+                        </td>
+                        <td className="py-3 pr-4">
+                          {bill.doctorId?.userId?.name || "Doctor"}
+                        </td>
+                        <td className="py-3 pr-4 whitespace-nowrap">
+                          {bill.appointmentId?.appointmentDate
+                            ? new Date(
+                                bill.appointmentId.appointmentDate
+                              ).toLocaleDateString("en-IN")
+                            : new Date(bill.createdAt).toLocaleDateString(
+                                "en-IN"
+                              )}
+                        </td>
+                        <td className="py-3 pr-4 font-mono font-semibold">
+                          &#8377;{bill.totalAmount}
+                        </td>
+                        <td className="py-3 pr-4">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full font-label text-label-sm ${payStatusBadgeCls(
+                              badge
+                            )}`}
+                          >
+                            {badge}
+                          </span>
+                        </td>
+                        <td className="py-3 text-right whitespace-nowrap">
+                          {badge === "PAYMENT DUE" ? (
+                            <Link
+                              to={`/patient/billing?pay=${bill._id}`}
+                              className="px-3.5 py-1.5 rounded-md bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm"
+                            >
+                              Pay Now
+                            </Link>
+                          ) : hasReceipt ? (
+                            <Link
+                              to="/patient/billing"
+                              className="px-3 py-1.5 rounded-md border border-primary text-primary hover:bg-primary-container font-label text-label-sm"
+                            >
+                              Download Receipt
+                            </Link>
+                          ) : (
+                            <span className="text-label-sm text-on-surface-variant">
+                              —
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       </div>
     </PatientLayout>
   );

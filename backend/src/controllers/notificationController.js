@@ -1,4 +1,5 @@
 import Notification from "../models/Notification.js";
+import User from "../models/User.js";
 
 /**
  * GET /api/v1/notifications/my
@@ -58,6 +59,60 @@ export const markAllNotificationsRead = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: "All notifications marked as read.",
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * POST /api/v1/notifications/fcm-token
+ * Securely registers an opted-in user's Firebase Cloud Messaging device token.
+ */
+export const registerFcmToken = async (req, res, next) => {
+  try {
+    const token = String(req.body?.token || "").trim();
+    if (!token || token.length < 20) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid FCM device token is required.",
+      });
+    }
+
+    await User.findByIdAndUpdate(req.user.userId, {
+      $addToSet: { fcmTokens: token },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Push notification device token registered.",
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * DELETE /api/v1/notifications/fcm-token
+ * Removes an FCM device token when a user opts out or logs out.
+ */
+export const removeFcmToken = async (req, res, next) => {
+  try {
+    const token = String(req.body?.token || "").trim();
+    if (!token) {
+      return res.status(400).json({
+        success: false,
+        message: "FCM device token is required.",
+      });
+    }
+
+    await User.findByIdAndUpdate(req.user.userId, {
+      $pull: { fcmTokens: token },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Push notification device token removed.",
     });
   } catch (error) {
     return next(error);

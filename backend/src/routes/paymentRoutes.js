@@ -1,11 +1,16 @@
 import { Router } from "express";
 import {
-  createRazorpayOrder,
+  createPaymentOrder,
+  getAdminUpiSubmissions,
   getMyBillingAndPayments,
-  handleRazorpayWebhook,
+  getPaymentConfig,
+  handlePaymentWebhook,
   processDemoPayment,
+  recordPaymentFailure,
   refundPayment,
-  verifyRazorpayPayment,
+  submitManualUpiPayment,
+  verifyAdminUpiSubmission,
+  verifyPayment,
 } from "../controllers/paymentController.js";
 import {
   authenticateJWT,
@@ -14,8 +19,11 @@ import {
 
 const router = Router();
 
-// Razorpay webhook uses X-Razorpay-Signature verification
-router.post("/webhook", handleRazorpayWebhook);
+// Cashfree webhook uses x-webhook-signature HMAC-SHA256 verification
+router.post("/webhook", handlePaymentWebhook);
+
+// Payment config status (never exposes secrets)
+router.get("/config", authenticateJWT, getPaymentConfig);
 
 // Patient payment routes
 router.get(
@@ -34,13 +42,37 @@ router.post(
   "/create-order",
   authenticateJWT,
   authorizeRoles("patient"),
-  createRazorpayOrder
+  createPaymentOrder
 );
 router.post(
   "/verify",
   authenticateJWT,
   authorizeRoles("patient"),
-  verifyRazorpayPayment
+  verifyPayment
+);
+router.post(
+  "/record-failure",
+  authenticateJWT,
+  authorizeRoles("patient"),
+  recordPaymentFailure
+);
+router.post(
+  "/upi-manual/submit",
+  authenticateJWT,
+  authorizeRoles("patient"),
+  submitManualUpiPayment
+);
+router.get(
+  "/admin/upi-submissions",
+  authenticateJWT,
+  authorizeRoles("super_admin", "department_admin"),
+  getAdminUpiSubmissions
+);
+router.patch(
+  "/admin/upi-submissions/:id/verify",
+  authenticateJWT,
+  authorizeRoles("super_admin", "department_admin"),
+  verifyAdminUpiSubmission
 );
 router.post(
   "/:id/refund",

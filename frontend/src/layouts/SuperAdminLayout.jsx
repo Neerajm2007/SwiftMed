@@ -8,6 +8,7 @@ const NAV_ITEMS = [
   { to: "/super-admin/manage?tab=departments", icon: "apartment", label: "Departments" },
   { to: "/super-admin/manage?tab=admins", icon: "manage_accounts", label: "Dept Admins" },
   { to: "/super-admin/manage?tab=doctors", icon: "stethoscope", label: "All Doctors" },
+  { to: "/super-admin/manage?tab=upi-payments", icon: "qr_code_scanner", label: "UPI Verification" },
   { to: "/super-admin/manage?tab=audit", icon: "policy", label: "Audit Logs" },
 ];
 

@@ -3,6 +3,8 @@ import Appointment from "../models/Appointment.js";
 import Bill from "../models/Bill.js";
 import Doctor from "../models/Doctor.js";
 import Patient from "../models/Patient.js";
+import User from "../models/User.js";
+import { sendAppointmentConfirmationEmail } from "../services/emailService.js";
 import { dispatchNotification } from "../services/notificationService.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 
@@ -14,10 +16,10 @@ const generateCode = (prefix) =>
 
 /**
  * POST /api/v1/appointments
- * Books a doctor appointment for the authenticated patient and creates a bill atomically.
+ * Books a doctor appointment for the authenticated patient WITHOUT upfront payment.
+ * Payment bill is generated only AFTER the doctor marks the consultation as Completed.
  */
 export const createAppointment = async (req, res, next) => {
-  const session = await mongoose.startSession();
   try {
     const { doctorId, appointmentDate, timeSlot, reason } = req.body;
 
@@ -57,51 +59,18 @@ export const createAppointment = async (req, res, next) => {
       });
     }
 
-    let createdAppointment;
-    let createdBill;
-
-    await session.withTransaction(async () => {
-      const [appointment] = await Appointment.create(
-        [
-          {
-            bookingCode: generateCode("APT"),
-            patientId: patient._id,
-            doctorId: doctor._id,
-            hospitalId: doctor.hospitalId,
-            departmentId: doctor.departmentId,
-            appointmentDate: normalizedDate,
-            timeSlot: String(timeSlot).trim(),
-            reason: reason ? String(reason).trim() : "",
-            status: "Scheduled",
-            paymentStatus: "Pending",
-          },
-        ],
-        { session }
-      );
-
-      const [bill] = await Bill.create(
-        [
-          {
-            billNumber: generateCode("BILL"),
-            appointmentId: appointment._id,
-            patientId: patient._id,
-            doctorId: doctor._id,
-            hospitalId: doctor.hospitalId,
-            lineItems: [
-              {
-                label: `Consultation Fee (${doctor.specialization})`,
-                amount: doctor.consultationFee,
-              },
-            ],
-            totalAmount: doctor.consultationFee,
-            status: "Unpaid",
-          },
-        ],
-        { session }
-      );
-
-      createdAppointment = appointment;
-      createdBill = bill;
+    const createdAppointment = await Appointment.create({
+      bookingCode: generateCode("APT"),
+      patientId: patient._id,
+      doctorId: doctor._id,
+      hospitalId: doctor.hospitalId,
+      departmentId: doctor.departmentId,
+      appointmentDate: normalizedDate,
+      timeSlot: String(timeSlot).trim(),
+      reason: reason ? String(reason).trim() : "",
+      status: "Scheduled",
+      paymentStatus: "Pending",
+      consultationFee: doctor.consultationFee,
     });
 
     await logAuditEvent({
@@ -113,14 +82,14 @@ export const createAppointment = async (req, res, next) => {
       departmentId: doctor.departmentId,
       outcome: "Success",
       ipAddress: req.ip,
-      details: { bookingCode: createdAppointment.bookingCode },
+      details: { bookingCode: createdAppointment.bookingCode, upfrontPayment: false },
     });
 
     await Promise.all([
       dispatchNotification({
         userId: req.user.userId,
         title: "Appointment Confirmed",
-        message: `Booking ${createdAppointment.bookingCode} scheduled on ${appointmentDate} at ${timeSlot}.`,
+        message: `Booking ${createdAppointment.bookingCode} scheduled on ${appointmentDate} at ${timeSlot}. Payment will be requested only after your consultation is completed.`,
         type: "appointment_confirmation",
         channels: ["in_app", "email", "sms"],
         metadata: { appointmentId: createdAppointment._id.toString() },
@@ -145,12 +114,38 @@ export const createAppointment = async (req, res, next) => {
       .populate("departmentId", "name code")
       .lean();
 
+    // Send automatic confirmation email ONLY after the appointment is saved in MongoDB.
+    // Failure is logged separately and never fails the booking response.
+    try {
+      const patientUser = await User.findById(req.user.userId)
+        .select("name email")
+        .lean();
+      if (patientUser?.email) {
+        await sendAppointmentConfirmationEmail({
+          to: patientUser.email,
+          patientName: patientUser.name,
+          appointmentId: populated.bookingCode,
+          doctorName: populated.doctorId?.userId?.name,
+          departmentName: populated.departmentId?.name,
+          hospitalName: populated.hospitalId?.name,
+          appointmentDate: populated.appointmentDate,
+          timeSlot: populated.timeSlot,
+          bookingStatus: populated.status,
+        });
+      }
+    } catch (emailErr) {
+      console.error(
+        `[SwiftMed Email] Failed to trigger appointment confirmation for ${populated.bookingCode}: ${emailErr.message}`
+      );
+    }
+
     return res.status(201).json({
       success: true,
-      message: "Appointment booked successfully.",
+      message:
+        "Appointment booked successfully. No upfront payment required — pay after your consultation is completed.",
       data: {
         appointment: populated,
-        bill: createdBill,
+        bill: null,
       },
     });
   } catch (error) {
@@ -162,8 +157,6 @@ export const createAppointment = async (req, res, next) => {
       });
     }
     return next(error);
-  } finally {
-    await session.endSession();
   }
 };
 
@@ -241,7 +234,7 @@ export const cancelMyAppointment = async (req, res, next) => {
     await appointment.save();
 
     await Bill.updateMany(
-      { appointmentId: appointment._id, status: "Unpaid" },
+      { appointmentId: appointment._id, status: { $in: ["Unpaid", "Payment Due"] } },
       { $set: { status: "Cancelled" } }
     );
 

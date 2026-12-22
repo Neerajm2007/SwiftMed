@@ -316,11 +316,7 @@ export default function BookAppointmentPage() {
             >
               {submitting
                 ? "Confirming..."
-                : `Confirm Booking (${
-                    selectedDoctor
-                      ? `₹${selectedDoctor.consultationFee}`
-                      : "Select Doctor"
-                  })`}
+                : "Confirm Appointment (Pay After Consultation)"}
             </button>
           </form>
 
@@ -347,6 +343,16 @@ export default function BookAppointmentPage() {
                 </p>
               </>
             )}
+            <div className="mt-2 rounded-lg bg-accent-container/60 border border-accent/30 p-3">
+              <p className="font-label text-label-md text-on-accent-container">
+                No Upfront Payment Required
+              </p>
+              <p className="font-body text-label-sm text-on-surface-variant mt-1">
+                Your appointment is confirmed immediately with payment status{" "}
+                <strong>PENDING</strong>. You will pay only after your doctor
+                completes the consultation.
+              </p>
+            </div>
           </aside>
         </div>
       )}

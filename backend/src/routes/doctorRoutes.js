@@ -5,8 +5,10 @@ import {
   getDoctorAppointments,
   getDoctorProfile,
   saveConsultation,
+  updateAppointmentPatientDetails,
   updateAppointmentStatus,
   updateDoctorAvailability,
+  updatePrescription,
 } from "../controllers/doctorController.js";
 import {
   authenticateJWT,
@@ -21,8 +23,10 @@ router.get("/profile", getDoctorProfile);
 router.patch("/availability", updateDoctorAvailability);
 router.get("/appointments", getDoctorAppointments);
 router.get("/appointments/:id", getDoctorAppointmentById);
+router.patch("/appointments/:id/patient-details", updateAppointmentPatientDetails);
 router.patch("/appointments/:id/status", updateAppointmentStatus);
 router.post("/appointments/:id/consultation", saveConsultation);
 router.post("/appointments/:id/prescription", createPrescription);
+router.patch("/appointments/:id/prescription", updatePrescription);
 
 export default router;

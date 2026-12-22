@@ -7,6 +7,7 @@ import {
   createSuperDeptAdminApi,
   createSuperDoctorApi,
   createSuperHospitalApi,
+  getAdminUpiSubmissionsApi,
   getSuperAuditLogsApi,
   getSuperDepartmentsApi,
   getSuperDeptAdminsApi,
@@ -14,6 +15,7 @@ import {
   getSuperHospitalsApi,
   toggleSuperDeptAdminStatusApi,
   toggleSuperDoctorStatusApi,
+  verifyAdminUpiSubmissionApi,
 } from "../services/api";
 
 export default function SuperAdminManagePage() {
@@ -25,6 +27,10 @@ export default function SuperAdminManagePage() {
   const [admins, setAdmins] = useState([]);
   const [doctors, setDoctors] = useState([]);
   const [logs, setLogs] = useState([]);
+  const [upiSubmissions, setUpiSubmissions] = useState([]);
+  const [upiFilter, setUpiFilter] = useState("Pending Verification");
+  const [upiNotes, setUpiNotes] = useState({});
+  const [upiBusyId, setUpiBusyId] = useState("");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
@@ -76,13 +82,15 @@ export default function SuperAdminManagePage() {
       getSuperDeptAdminsApi(),
       getSuperDoctorsApi(),
       getSuperAuditLogsApi(),
+      getAdminUpiSubmissionsApi("all"),
     ]);
-    const [hRes, dRes, aRes, docRes, logRes] = results;
+    const [hRes, dRes, aRes, docRes, logRes, upiRes] = results;
     if (hRes.status === "fulfilled") setHospitals(hRes.value.data || []);
     if (dRes.status === "fulfilled") setDepartments(dRes.value.data || []);
     if (aRes.status === "fulfilled") setAdmins(aRes.value.data || []);
     if (docRes.status === "fulfilled") setDoctors(docRes.value.data || []);
     if (logRes.status === "fulfilled") setLogs(logRes.value.data || []);
+    if (upiRes.status === "fulfilled") setUpiSubmissions(upiRes.value.data || []);
 
     const firstRejected = results.find((r) => r.status === "rejected");
     if (firstRejected) {
@@ -216,6 +224,7 @@ export default function SuperAdminManagePage() {
             ["departments", "Departments"],
             ["admins", "Department Admins"],
             ["doctors", "All Doctors"],
+            ["upi-payments", "UPI Verification"],
             ["audit", "Audit Logs"],
           ].map(([key, label]) => (
             <button
@@ -443,6 +452,217 @@ export default function SuperAdminManagePage() {
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* UPI Verification Tab */}
+        {activeTab === "upi-payments" && (
+          <div className="bg-surface rounded-xl border border-outline-variant p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-headline text-title-lg text-on-surface">
+                  Manual UPI Payment Verification
+                </h2>
+                <p className="font-body text-label-md text-on-surface-variant">
+                  Verify each submitted UTR/Reference against merchant bank/UPI
+                  records before approving.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {["Pending Verification", "Successful", "Rejected", "all"].map(
+                  (statusKey) => (
+                    <button
+                      key={statusKey}
+                      type="button"
+                      onClick={() => setUpiFilter(statusKey)}
+                      className={`px-3 py-1.5 rounded-full font-label text-label-sm ${
+                        upiFilter === statusKey
+                          ? "bg-primary text-on-primary"
+                          : "bg-surface-container-low border border-outline-variant text-on-surface-variant"
+                      }`}
+                    >
+                      {statusKey === "all"
+                        ? `All (${upiSubmissions.length})`
+                        : statusKey === "Successful"
+                        ? `Approved (${
+                            upiSubmissions.filter((s) => s.status === "Successful")
+                              .length
+                          })`
+                        : `${statusKey} (${
+                            upiSubmissions.filter((s) => s.status === statusKey)
+                              .length
+                          })`}
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            {upiSubmissions.filter(
+              (s) => upiFilter === "all" || s.status === upiFilter
+            ).length === 0 ? (
+              <p className="text-body-md text-on-surface-variant py-4">
+                No UPI submissions matching &ldquo;{upiFilter}&rdquo;.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {upiSubmissions
+                  .filter((s) => upiFilter === "all" || s.status === upiFilter)
+                  .map((sub) => {
+                    const isPending = sub.status === "Pending Verification";
+                    const patientName =
+                      sub.patientId?.userId?.name || "Patient";
+                    const patientPhone =
+                      sub.patientId?.userId?.phone || "N/A";
+                    const bill = sub.billId || {};
+                    const apptCode =
+                      bill.appointmentId?.bookingCode || bill.billNumber || "N/A";
+                    const doctorName =
+                      bill.doctorId?.userId?.name || "Doctor";
+                    return (
+                      <div
+                        key={sub._id}
+                        className="p-4 rounded-lg bg-surface-container-low border border-outline-variant flex flex-col gap-3"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-mono-md text-primary font-semibold">
+                                Ref: {sub.upiTransactionRef}
+                              </span>
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full font-label text-label-sm ${
+                                  sub.status === "Successful"
+                                    ? "bg-accent-container text-on-accent-container"
+                                    : sub.status === "Rejected"
+                                    ? "bg-emergency-container text-on-emergency-container"
+                                    : "bg-warning-container text-on-warning-container"
+                                }`}
+                              >
+                                {sub.status === "Successful"
+                                  ? "APPROVED / PAID"
+                                  : sub.status.toUpperCase()}
+                              </span>
+                            </div>
+                            <p className="font-body text-body-md text-on-surface mt-1">
+                              <strong>{patientName}</strong> ({patientPhone}) &bull;{" "}
+                              Amt: <strong className="font-mono">&#8377;{sub.amount}</strong> &bull;{" "}
+                              Doctor: {doctorName}
+                            </p>
+                            <p className="font-body text-label-sm text-on-surface-variant">
+                              Apt/Bill: <span className="font-mono">{apptCode}</span>{" "}
+                              &bull; Submitted:{" "}
+                              {new Date(
+                                sub.submittedAt || sub.createdAt
+                              ).toLocaleString("en-IN")}
+                              {sub.verifiedAt
+                                ? ` · Verified: ${new Date(
+                                    sub.verifiedAt
+                                  ).toLocaleString("en-IN")} by ${
+                                    sub.verifiedBy?.name || "Admin"
+                                  }`
+                                : ""}
+                            </p>
+                            {sub.receiptNumber && (
+                              <p className="font-mono text-label-sm text-on-accent-container mt-0.5">
+                                Receipt: {sub.receiptNumber} &bull; TXN:{" "}
+                                {sub.transactionId}
+                              </p>
+                            )}
+                            {sub.verificationNote && !isPending && (
+                              <p className="text-label-sm italic text-on-surface-variant mt-0.5">
+                                Note: {sub.verificationNote}
+                              </p>
+                            )}
+                          </div>
+
+                          {isPending && (
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
+                              <input
+                                type="text"
+                                placeholder="Verification note (optional)"
+                                value={upiNotes[sub._id] || ""}
+                                onChange={(e) =>
+                                  setUpiNotes((prev) => ({
+                                    ...prev,
+                                    [sub._id]: e.target.value,
+                                  }))
+                                }
+                                className="px-3 py-2 rounded-md border border-outline-variant bg-surface text-body-md"
+                              />
+                              <button
+                                type="button"
+                                disabled={upiBusyId === sub._id}
+                                onClick={async () => {
+                                  setMsg("");
+                                  setError("");
+                                  setUpiBusyId(sub._id);
+                                  try {
+                                    const res = await verifyAdminUpiSubmissionApi(
+                                      sub._id,
+                                      {
+                                        action: "APPROVE",
+                                        note: upiNotes[sub._id] || "",
+                                      }
+                                    );
+                                    setMsg(
+                                      res.message ||
+                                        "UPI payment approved and receipt generated."
+                                    );
+                                    await loadAll();
+                                  } catch (err) {
+                                    setError(
+                                      err?.response?.data?.message ||
+                                        "Failed to approve UPI payment."
+                                    );
+                                  } finally {
+                                    setUpiBusyId("");
+                                  }
+                                }}
+                                className="px-4 py-2 rounded-md bg-accent text-on-accent hover:opacity-90 font-label text-label-md disabled:opacity-60 whitespace-nowrap"
+                              >
+                                Approve &amp; Mark Paid
+                              </button>
+                              <button
+                                type="button"
+                                disabled={upiBusyId === sub._id}
+                                onClick={async () => {
+                                  setMsg("");
+                                  setError("");
+                                  setUpiBusyId(sub._id);
+                                  try {
+                                    const res = await verifyAdminUpiSubmissionApi(
+                                      sub._id,
+                                      {
+                                        action: "REJECT",
+                                        note: upiNotes[sub._id] || "",
+                                      }
+                                    );
+                                    setMsg(
+                                      res.message || "UPI submission rejected."
+                                    );
+                                    await loadAll();
+                                  } catch (err) {
+                                    setError(
+                                      err?.response?.data?.message ||
+                                        "Failed to reject UPI submission."
+                                    );
+                                  } finally {
+                                    setUpiBusyId("");
+                                  }
+                                }}
+                                className="px-4 py-2 rounded-md border border-emergency text-emergency hover:bg-emergency-container font-label text-label-md disabled:opacity-60 whitespace-nowrap"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
           </div>
         )}
 

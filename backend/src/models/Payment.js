@@ -14,22 +14,27 @@ const paymentSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    razorpayOrderId: {
+    gatewayProvider: {
+      type: String,
+      enum: ["CASHFREE", "UPI_MANUAL", "DEMO"],
+      default: "CASHFREE",
+    },
+    gatewayOrderId: {
       type: String,
       required: true,
       unique: true,
       trim: true,
     },
-    razorpayPaymentId: {
+    gatewayPaymentId: {
       type: String,
       trim: true,
       index: true,
       sparse: true,
     },
-    razorpaySignature: {
+    gatewaySignature: {
       type: String,
       trim: true,
-      select: false, // Protected from standard queries
+      select: false,
     },
     transactionId: {
       type: String,
@@ -40,8 +45,54 @@ const paymentSchema = new mongoose.Schema(
     },
     paymentMode: {
       type: String,
-      enum: ["DEMO", "RAZORPAY"],
+      enum: ["DEMO", "CASHFREE", "UPI_MANUAL"],
       default: "DEMO",
+    },
+    paymentMethod: {
+      type: String,
+      enum: [
+        "UPI",
+        "UPI – Scan & Pay",
+        "Google Pay",
+        "PhonePe",
+        "Paytm",
+        "Debit Card",
+        "Credit Card",
+        "Net Banking",
+        "DEMO",
+        "CASHFREE",
+      ],
+      default: "UPI",
+      trim: true,
+    },
+    upiTransactionRef: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      unique: true,
+      sparse: true,
+    },
+    upiIdUsed: {
+      type: String,
+      trim: true,
+    },
+    submittedAt: {
+      type: Date,
+    },
+    verifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+    verifiedAt: {
+      type: Date,
+    },
+    verificationNote: {
+      type: String,
+      trim: true,
+    },
+    failureReason: {
+      type: String,
+      trim: true,
     },
     amount: {
       type: Number,
@@ -56,7 +107,15 @@ const paymentSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["Pending", "Successful", "Failed", "Cancelled", "Refunded"],
+      enum: [
+        "Pending",
+        "Pending Verification",
+        "Successful",
+        "Failed",
+        "Cancelled",
+        "Rejected",
+        "Refunded",
+      ],
       default: "Pending",
       index: true,
     },

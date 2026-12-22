@@ -19,3 +19,21 @@ services:
         sync: false
       - key: JWT_EXPIRES_IN
         value: 24h
+      - key: EMAIL_HOST
+        value: smtp-relay.brevo.com
+      - key: EMAIL_PORT
+        value: 587
+      - key: EMAIL_USER
+        sync: false
+      - key: EMAIL_PASS
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMERGENCY_PHONE_NUMBER
+        sync: false
+      - key: UPI_ID
+        sync: false
+      - key: UPI_ACCOUNT_NAME
+        sync: false
+      - key: UPI_QR_IMAGE_URL
+        sync: false

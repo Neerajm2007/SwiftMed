@@ -21,6 +21,7 @@ import ambulanceRoutes from "./routes/ambulanceRoutes.js";
 import chatbotRoutes from "./routes/chatbotRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
+import smsGatewayRoutes from "./routes/smsGatewayRoutes.js";
 import prescriptionRoutes from "./routes/prescriptionRoutes.js";
 import medicalRecordRoutes from "./routes/medicalRecordRoutes.js";
 import patientRoutes from "./routes/patientRoutes.js";
@@ -29,6 +30,7 @@ import { errorHandler, notFoundHandler } from "./middleware/errorMiddleware.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const frontendDistPath = path.resolve(__dirname, "../../frontend/dist");
+const backendPublicImagesPath = path.resolve(__dirname, "../public/images");
 const indexHtmlPath = path.join(frontendDistPath, "index.html");
 
 const app = express();
@@ -59,6 +61,7 @@ app.use(
         fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
         imgSrc: ["'self'", "data:", "blob:", "https:"],
         connectSrc: ["'self'", "https:"],
+        frameSrc: ["'self'", "https://www.openstreetmap.org"],
       },
     },
   })
@@ -109,9 +112,15 @@ app.use("/api/v1/ambulances", ambulanceRoutes);
 app.use("/api/v1/chatbot", chatbotRoutes);
 app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/notifications", notificationRoutes);
+app.use("/api/v1/sms-gateway", smsGatewayRoutes);
 app.use("/api/v1/prescriptions", prescriptionRoutes);
 app.use("/api/v1/medical-records", medicalRecordRoutes);
 app.use("/api/v1/patients", patientRoutes);
+
+// Static hospital assets (e.g. UPI QR image)
+if (fs.existsSync(backendPublicImagesPath)) {
+  app.use("/images", express.static(backendPublicImagesPath));
+}
 
 if (fs.existsSync(indexHtmlPath)) {
   app.use(express.static(frontendDistPath));

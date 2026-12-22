@@ -26,6 +26,7 @@ import DepartmentDoctorsPage from "./pages/DepartmentDoctorsPage";
 import DepartmentAppointmentsPage from "./pages/DepartmentAppointmentsPage";
 import DepartmentRoomsPage from "./pages/DepartmentRoomsPage";
 import EmergencyPage from "./pages/EmergencyPage";
+import LiveEmergencyTrackingPage from "./pages/LiveEmergencyTrackingPage";
 import DepartmentEmergencyPage from "./pages/DepartmentEmergencyPage";
 import SuperAdminLoginPage from "./pages/SuperAdminLoginPage";
 import SuperAdminDashboardPage from "./pages/SuperAdminDashboardPage";
@@ -44,6 +45,7 @@ function App() {
           <Route path="/doctors" element={<FindDoctorsPage />} />
           <Route path="/hospitals" element={<HospitalsPage />} />
           <Route path="/emergency" element={<EmergencyPage />} />
+          <Route path="/emergency/track/:code" element={<LiveEmergencyTrackingPage />} />
           <Route path="/portals" element={<PortalLoginSelectionPage />} />
           <Route path="/login" element={<PatientLoginPage />} />
           <Route path="/register" element={<PatientRegisterPage />} />

@@ -54,8 +54,8 @@ const billSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["Unpaid", "Paid", "Refunded", "Cancelled"],
-      default: "Unpaid",
+      enum: ["Unpaid", "Payment Due", "Paid", "Refunded", "Cancelled"],
+      default: "Payment Due",
     },
   },
   {

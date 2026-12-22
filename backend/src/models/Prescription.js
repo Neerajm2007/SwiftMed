@@ -7,6 +7,7 @@ const medicationItemSchema = new mongoose.Schema(
     frequency: { type: String, required: true, trim: true },
     timing: { type: String, trim: true },
     durationDays: { type: Number, min: 1, required: true },
+    quantity: { type: String, trim: true },
     instructions: { type: String, trim: true },
   },
   { _id: false }
@@ -55,12 +56,21 @@ const prescriptionSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    remarks: {
+      type: String,
+      trim: true,
+    },
     followUpDate: {
       type: Date,
+    },
+    followUpTime: {
+      type: String,
+      trim: true,
     },
     issuedAt: {
       type: Date,
       default: Date.now,
+      immutable: true,
     },
   },
   {

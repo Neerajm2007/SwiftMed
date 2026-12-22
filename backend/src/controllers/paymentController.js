@@ -1,33 +1,100 @@
 import crypto from "node:crypto";
 import mongoose from "mongoose";
-import Razorpay from "razorpay";
 import Appointment from "../models/Appointment.js";
 import Bill from "../models/Bill.js";
 import Patient from "../models/Patient.js";
 import Payment from "../models/Payment.js";
+import User from "../models/User.js";
+import {
+  createCashfreeOrder,
+  createCashfreeRefund,
+  getCashfreeConfig,
+  getCashfreeOrder,
+  getCashfreeOrderPayments,
+  verifyCashfreeWebhookSignature,
+} from "../services/cashfreeService.js";
 import { dispatchNotification } from "../services/notificationService.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 
-const isConfigured = (val) =>
-  Boolean(val) && !String(val).startsWith("replace_with_");
+const PAYABLE_BILL_STATUSES = ["Unpaid", "Payment Due"];
+const ALLOWED_PAYMENT_METHODS = [
+  "UPI",
+  "Google Pay",
+  "PhonePe",
+  "Paytm",
+  "Debit Card",
+  "Credit Card",
+  "Net Banking",
+];
 
-const getRazorpayClient = () => {
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (!isConfigured(keyId) || !isConfigured(keySecret)) {
-    return null;
-  }
-  return new Razorpay({ key_id: keyId, key_secret: keySecret });
+const normalizePaymentMethod = (method, fallback = "UPI") => {
+  const match = ALLOWED_PAYMENT_METHODS.find(
+    (m) => m.toLowerCase() === String(method || "").trim().toLowerCase()
+  );
+  return match || fallback;
 };
 
-const safeTimingCompare = (a, b) => {
-  if (!a || !b || a.length !== b.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const makeUniqueSuffix = () =>
+  `${Date.now().toString(36).toUpperCase()}-${crypto
+    .randomBytes(3)
+    .toString("hex")
+    .toUpperCase()}`;
+
+const mapCashfreePaymentMethod = (cfPayments = [], fallback = "UPI") => {
+  const paid = Array.isArray(cfPayments)
+    ? cfPayments.find((p) => p.payment_status === "SUCCESS") || cfPayments[0]
+    : null;
+  if (!paid?.payment_method) return fallback;
+  if (paid.payment_method.upi) return fallback.includes("Pay") || fallback === "PhonePe" ? fallback : "UPI";
+  if (paid.payment_method.card) {
+    const type = String(paid.payment_method.card.card_type || "").toLowerCase();
+    return type.includes("debit") ? "Debit Card" : "Credit Card";
+  }
+  if (paid.payment_method.netbanking) return "Net Banking";
+  if (paid.payment_method.app) {
+    const prov = String(paid.payment_method.app.provider || "").toLowerCase();
+    if (prov.includes("gpay") || prov.includes("google")) return "Google Pay";
+    if (prov.includes("phonepe")) return "PhonePe";
+    if (prov.includes("paytm")) return "Paytm";
+  }
+  return fallback;
+};
+
+const getUpiConfig = () => {
+  const upiId = (process.env.UPI_ID || "").trim();
+  const accountName = (process.env.UPI_ACCOUNT_NAME || "").trim();
+  const qrImageUrl = (process.env.UPI_QR_IMAGE_URL || "").trim();
+  return {
+    configured: Boolean(upiId),
+    upiId,
+    accountName,
+    qrImageUrl,
+  };
+};
+
+/**
+ * GET /api/v1/payments/config
+ * Tells the frontend whether Cashfree Payments and UPI – Scan & Pay are configured (never exposes secrets).
+ */
+export const getPaymentConfig = async (_req, res) => {
+  const { configured, env } = getCashfreeConfig();
+  const upi = getUpiConfig();
+  return res.status(200).json({
+    success: true,
+    data: {
+      gatewayProvider: "CASHFREE",
+      cashfreeConfigured: configured,
+      env,
+      mode: configured ? "CASHFREE" : "DEMO",
+      supportedMethods: ALLOWED_PAYMENT_METHODS,
+      upi,
+    },
+  });
 };
 
 /**
  * GET /api/v1/payments/my
- * Returns bills and payment history for the authenticated patient.
+ * Returns bills and payment history for the authenticated patient with doctor & appointment details.
  */
 export const getMyBillingAndPayments = async (req, res, next) => {
   try {
@@ -41,15 +108,35 @@ export const getMyBillingAndPayments = async (req, res, next) => {
 
     const [bills, payments] = await Promise.all([
       Bill.find({ patientId: patient._id })
-        .populate("appointmentId", "bookingCode appointmentDate timeSlot status")
-        .populate("hospitalId", "name")
+        .populate(
+          "appointmentId",
+          "bookingCode appointmentDate timeSlot status paymentStatus completedAt"
+        )
+        .populate({
+          path: "doctorId",
+          select: "specialization qualifications userId",
+          populate: { path: "userId", select: "name" },
+        })
+        .populate("hospitalId", "name address contact")
         .sort({ createdAt: -1 })
         .lean(),
       Payment.find({ patientId: patient._id })
         .populate({
           path: "billId",
-          select: "billNumber totalAmount status hospitalId",
-          populate: { path: "hospitalId", select: "name" },
+          select:
+            "billNumber totalAmount lineItems status hospitalId doctorId appointmentId",
+          populate: [
+            { path: "hospitalId", select: "name address contact" },
+            {
+              path: "doctorId",
+              select: "specialization userId",
+              populate: { path: "userId", select: "name" },
+            },
+            {
+              path: "appointmentId",
+              select: "bookingCode appointmentDate timeSlot status",
+            },
+          ],
         })
         .sort({ createdAt: -1 })
         .lean(),
@@ -65,191 +152,12 @@ export const getMyBillingAndPayments = async (req, res, next) => {
 };
 
 /**
- * POST /api/v1/payments/demo
- * Processes an internal SwiftMed demo payment (SUCCESS or FAILED) atomically.
- */
-export const processDemoPayment = async (req, res, next) => {
-  const session = await mongoose.startSession();
-  try {
-    const { billId, outcome } = req.body;
-    const normalizedOutcome = String(outcome || "").trim().toUpperCase();
-
-    if (!billId || !["SUCCESS", "FAILED"].includes(normalizedOutcome)) {
-      return res.status(400).json({
-        success: false,
-        message: "billId and valid outcome ('SUCCESS' or 'FAILED') are required.",
-      });
-    }
-
-    const patient = await Patient.findOne({ userId: req.user.userId }).lean();
-    if (!patient) {
-      return res.status(404).json({
-        success: false,
-        message: "Patient profile not found.",
-      });
-    }
-
-    const bill = await Bill.findOne({ _id: billId, patientId: patient._id })
-      .populate("hospitalId", "name")
-      .lean();
-    if (!bill) {
-      return res.status(404).json({
-        success: false,
-        message: "Bill not found.",
-      });
-    }
-
-    if (bill.status === "Cancelled") {
-      return res.status(400).json({
-        success: false,
-        message: "Cannot pay a cancelled bill.",
-      });
-    }
-
-    if (bill.status !== "Unpaid") {
-      return res.status(409).json({
-        success: false,
-        message: `Bill is already ${bill.status}. Duplicate payment prevented.`,
-      });
-    }
-
-    const verifiedAmount = bill.totalAmount;
-    const uniqueSuffix = `${Date.now().toString(36).toUpperCase()}-${crypto
-      .randomBytes(3)
-      .toString("hex")
-      .toUpperCase()}`;
-    const transactionId = `TXN-${uniqueSuffix}`;
-    const demoOrderId = `DEMO-ORD-${uniqueSuffix}`;
-
-    if (normalizedOutcome === "FAILED") {
-      const failedPayment = await Payment.create({
-        billId: bill._id,
-        patientId: patient._id,
-        transactionId,
-        razorpayOrderId: demoOrderId,
-        amount: verifiedAmount,
-        currency: "INR",
-        paymentMode: "DEMO",
-        status: "Failed",
-      });
-
-      await logAuditEvent({
-        actorId: req.user.userId,
-        actorRole: req.user.role,
-        action: "DEMO_PAYMENT_FAILED",
-        resourceType: "Payment",
-        resourceId: failedPayment._id,
-        outcome: "Denied",
-        ipAddress: req.ip,
-        details: { billNumber: bill.billNumber, transactionId },
-      });
-
-      return res.status(200).json({
-        success: true,
-        message: "Simulated payment failed. Consultation bill remains Unpaid.",
-        data: {
-          outcome: "FAILED",
-          payment: failedPayment,
-          bill,
-        },
-      });
-    }
-
-    let createdPayment;
-    let updatedBill;
-    const receiptNumber = `RCPT-${uniqueSuffix}`;
-
-    await session.withTransaction(async () => {
-      updatedBill = await Bill.findOneAndUpdate(
-        { _id: bill._id, patientId: patient._id, status: "Unpaid" },
-        { $set: { status: "Paid" } },
-        { new: true, session }
-      ).populate("hospitalId", "name");
-
-      if (!updatedBill) {
-        const err = new Error(
-          "Bill is already Paid or cannot be paid. Duplicate payment prevented."
-        );
-        err.statusCode = 409;
-        throw err;
-      }
-
-      const [paymentDoc] = await Payment.create(
-        [
-          {
-            billId: updatedBill._id,
-            patientId: patient._id,
-            transactionId,
-            razorpayOrderId: demoOrderId,
-            razorpayPaymentId: transactionId,
-            amount: verifiedAmount,
-            currency: "INR",
-            paymentMode: "DEMO",
-            status: "Successful",
-            receiptNumber,
-            paidAt: new Date(),
-          },
-        ],
-        { session }
-      );
-      createdPayment = paymentDoc;
-
-      if (updatedBill.appointmentId) {
-        await Appointment.findByIdAndUpdate(
-          updatedBill.appointmentId,
-          { paymentStatus: "Successful" },
-          { session }
-        );
-      }
-    });
-
-    await dispatchNotification({
-      userId: req.user.userId,
-      title: "Demo Payment Confirmed",
-      message: `Demo payment of ₹${verifiedAmount} for ${bill.billNumber} succeeded. Receipt: ${receiptNumber}`,
-      type: "payment_confirmation",
-      channels: ["in_app"],
-      metadata: {
-        paymentId: createdPayment._id.toString(),
-        transactionId,
-        receiptNumber,
-      },
-    });
-
-    await logAuditEvent({
-      actorId: req.user.userId,
-      actorRole: req.user.role,
-      action: "DEMO_PAYMENT_SUCCESS",
-      resourceType: "Payment",
-      resourceId: createdPayment._id,
-      outcome: "Success",
-      ipAddress: req.ip,
-      details: { billNumber: bill.billNumber, transactionId, receiptNumber },
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: "Demo payment successful!",
-      data: {
-        outcome: "SUCCESS",
-        payment: createdPayment,
-        bill: updatedBill,
-      },
-    });
-  } catch (error) {
-    return next(error);
-  } finally {
-    await session.endSession();
-  }
-};
-
-/**
  * POST /api/v1/payments/create-order
- * Calls Razorpay Orders API outside any DB transaction, then persists Pending Payment.
+ * Creates a Cashfree PG order server-side after enforcing the post-consultation completion rule.
  */
-export const createRazorpayOrder = async (req, res, next) => {
+export const createPaymentOrder = async (req, res, next) => {
   try {
-    const { billId } = req.body;
+    const { billId, paymentMethod } = req.body;
     if (!billId) {
       return res.status(400).json({
         success: false,
@@ -257,7 +165,11 @@ export const createRazorpayOrder = async (req, res, next) => {
       });
     }
 
-    const patient = await Patient.findOne({ userId: req.user.userId }).lean();
+    const safeMethod = normalizePaymentMethod(paymentMethod, "UPI");
+    const [patient, user] = await Promise.all([
+      Patient.findOne({ userId: req.user.userId }).lean(),
+      User.findById(req.user.userId).select("name email phone").lean(),
+    ]);
     if (!patient) {
       return res.status(404).json({
         success: false,
@@ -265,7 +177,10 @@ export const createRazorpayOrder = async (req, res, next) => {
       });
     }
 
-    const bill = await Bill.findOne({ _id: billId, patientId: patient._id });
+    const bill = await Bill.findOne({
+      _id: billId,
+      patientId: patient._id,
+    }).populate("appointmentId", "status bookingCode");
     if (!bill) {
       return res.status(404).json({
         success: false,
@@ -273,45 +188,75 @@ export const createRazorpayOrder = async (req, res, next) => {
       });
     }
 
-    if (bill.status !== "Unpaid") {
+    if (!PAYABLE_BILL_STATUSES.includes(bill.status)) {
       return res.status(400).json({
         success: false,
         message: `Bill is already ${bill.status}.`,
       });
     }
 
-    const razorpay = getRazorpayClient();
-    if (!razorpay) {
-      return res.status(503).json({
+    if (bill.appointmentId && bill.appointmentId.status !== "Completed") {
+      return res.status(400).json({
         success: false,
         message:
-          "Razorpay keys are not configured on the server. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend/.env.",
+          "Payment is only available after the doctor marks your consultation as Completed.",
       });
     }
 
-    // External API call happens BEFORE any DB transaction
-    const order = await razorpay.orders.create({
-      amount: Math.round(bill.totalAmount * 100), // paise
-      currency: "INR",
-      receipt: bill.billNumber,
+    const cfConfig = getCashfreeConfig();
+    if (!cfConfig.configured) {
+      return res.status(503).json({
+        success: false,
+        message:
+          "Cashfree payment credentials are not configured on the server. Set CASHFREE_APP_ID and CASHFREE_SECRET_KEY in backend/.env.",
+      });
+    }
+
+    const orderId = `SWIFTMED-${makeUniqueSuffix()}`;
+    const cleanPhone = String(user?.phone || "9999999999")
+      .replace(/\D/g, "")
+      .slice(-10)
+      .padStart(10, "9");
+
+    const frontendBase = (
+      process.env.FRONTEND_URL || `${req.protocol}://${req.get("host")}`
+    ).replace(/\/+$/, "");
+
+    const order = await createCashfreeOrder({
+      orderId,
+      orderAmount: bill.totalAmount,
+      orderCurrency: "INR",
+      orderNote: `SwiftMed consultation bill ${bill.billNumber}`,
+      returnUrl: `${frontendBase}/patient/billing?order_id=${encodeURIComponent(orderId)}`,
+      customer: {
+        id: patient._id.toString(),
+        name: user?.name || "SwiftMed Patient",
+        email: user?.email || "patient@swiftmed.local",
+        phone: cleanPhone,
+      },
     });
 
     const payment = await Payment.create({
       billId: bill._id,
       patientId: patient._id,
-      razorpayOrderId: order.id,
+      gatewayProvider: "CASHFREE",
+      gatewayOrderId: order.order_id,
       amount: bill.totalAmount,
-      currency: "INR",
+      currency: order.order_currency || "INR",
+      paymentMode: "CASHFREE",
+      paymentMethod: safeMethod,
       status: "Pending",
     });
 
     return res.status(201).json({
       success: true,
       data: {
-        orderId: order.id,
-        amount: order.amount,
-        currency: order.currency,
-        keyId: process.env.RAZORPAY_KEY_ID,
+        orderId: order.order_id,
+        cfOrderId: order.cf_order_id,
+        paymentSessionId: order.payment_session_id,
+        amount: order.order_amount,
+        currency: order.order_currency || "INR",
+        env: cfConfig.env,
         paymentId: payment._id,
       },
     });
@@ -322,63 +267,104 @@ export const createRazorpayOrder = async (req, res, next) => {
 
 /**
  * POST /api/v1/payments/verify
- * Verifies HMAC-SHA256 signature BEFORE opening a DB transaction to update Payment, Bill, and Appointment.
+ * Verifies payment status DIRECTLY with Cashfree PG server API before marking Bill & Appointment PAID.
  */
-export const verifyRazorpayPayment = async (req, res, next) => {
+export const verifyPayment = async (req, res, next) => {
   const session = await mongoose.startSession();
   try {
-    const {
-      razorpay_order_id: orderId,
-      razorpay_payment_id: paymentId,
-      razorpay_signature: signature,
-    } = req.body;
-
-    if (!orderId || !paymentId || !signature) {
+    const { orderId, paymentMethod } = req.body;
+    if (!orderId) {
       return res.status(400).json({
         success: false,
-        message:
-          "razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.",
+        message: "orderId is required.",
       });
     }
 
-    const keySecret = process.env.RAZORPAY_KEY_SECRET;
-    if (!isConfigured(keySecret)) {
-      return res.status(503).json({
+    const patient = await Patient.findOne({ userId: req.user.userId }).lean();
+    if (!patient) {
+      return res.status(404).json({
         success: false,
-        message: "RAZORPAY_KEY_SECRET is not configured.",
+        message: "Patient profile not found.",
       });
     }
 
-    const expectedSignature = crypto
-      .createHmac("sha256", keySecret)
-      .update(`${orderId}|${paymentId}`)
-      .digest("hex");
+    const paymentRecord = await Payment.findOne({
+      gatewayOrderId: orderId,
+      patientId: patient._id,
+    }).lean();
+    if (!paymentRecord) {
+      return res.status(404).json({
+        success: false,
+        message: "Payment order record not found.",
+      });
+    }
 
-    if (!safeTimingCompare(expectedSignature, signature)) {
-      await Payment.findOneAndUpdate(
-        { razorpayOrderId: orderId },
-        { status: "Failed" }
-      );
+    if (paymentRecord.status === "Successful") {
+      const existingBill = await Bill.findById(paymentRecord.billId)
+        .populate("appointmentId", "bookingCode appointmentDate timeSlot status")
+        .populate({
+          path: "doctorId",
+          select: "specialization userId",
+          populate: { path: "userId", select: "name" },
+        })
+        .populate("hospitalId", "name address contact")
+        .lean();
+      return res.status(200).json({
+        success: true,
+        message: "Payment already verified.",
+        data: { payment: paymentRecord, bill: existingBill },
+      });
+    }
+
+    // Server-to-server verification against Cashfree API
+    const [cfOrder, cfPayments] = await Promise.all([
+      getCashfreeOrder(orderId),
+      getCashfreeOrderPayments(orderId).catch(() => []),
+    ]);
+
+    if (cfOrder.order_status !== "PAID") {
+      const failedStatus =
+        cfOrder.order_status === "EXPIRED" ||
+        cfOrder.order_status === "TERMINATED"
+          ? "Failed"
+          : "Pending";
+      await Payment.findByIdAndUpdate(paymentRecord._id, {
+        $set: {
+          status: failedStatus,
+          failureReason: `Order status reported by gateway: ${cfOrder.order_status}`,
+        },
+      });
       return res.status(400).json({
         success: false,
-        message: "Invalid Razorpay payment signature.",
+        message: `Payment is not completed (status: ${cfOrder.order_status}). Your bill remains Payment Due.`,
       });
     }
+
+    if (
+      Math.abs(Number(cfOrder.order_amount) - Number(paymentRecord.amount)) >
+      0.01
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Verified payment amount does not match consultation bill.",
+      });
+    }
+
+    const cfSuccessPayment = Array.isArray(cfPayments)
+      ? cfPayments.find((p) => p.payment_status === "SUCCESS")
+      : null;
+    const verifiedMethod = mapCashfreePaymentMethod(
+      cfPayments,
+      normalizePaymentMethod(paymentMethod, paymentRecord.paymentMethod || "UPI")
+    );
+    const suffix = makeUniqueSuffix();
 
     let updatedPayment;
     let updatedBill;
 
     await session.withTransaction(async () => {
-      const payment = await Payment.findOne({
-        razorpayOrderId: orderId,
-      }).session(session);
-      if (!payment) {
-        const err = new Error("Payment order record not found.");
-        err.statusCode = 404;
-        throw err;
-      }
-
-      if (payment.status === "Successful") {
+      const payment = await Payment.findById(paymentRecord._id).session(session);
+      if (!payment || payment.status === "Successful") {
         updatedPayment = payment;
         return;
       }
@@ -390,10 +376,13 @@ export const verifyRazorpayPayment = async (req, res, next) => {
         throw err;
       }
 
-      payment.razorpayPaymentId = paymentId;
-      payment.razorpaySignature = signature;
+      payment.gatewayPaymentId = cfSuccessPayment?.cf_payment_id
+        ? String(cfSuccessPayment.cf_payment_id)
+        : `CF-${suffix}`;
+      payment.transactionId = payment.transactionId || `TXN-${suffix}`;
+      payment.receiptNumber = payment.receiptNumber || `RCPT-${suffix}`;
+      payment.paymentMethod = verifiedMethod;
       payment.status = "Successful";
-      payment.receiptNumber = `RCPT-${Date.now().toString(36).toUpperCase()}`;
       payment.paidAt = new Date();
       await payment.save({ session });
 
@@ -401,11 +390,18 @@ export const verifyRazorpayPayment = async (req, res, next) => {
         payment.billId,
         { status: "Paid" },
         { new: true, session }
-      );
+      )
+        .populate("appointmentId", "bookingCode appointmentDate timeSlot status")
+        .populate({
+          path: "doctorId",
+          select: "specialization userId",
+          populate: { path: "userId", select: "name" },
+        })
+        .populate("hospitalId", "name address contact");
 
-      if (updatedBill?.appointmentId) {
+      if (updatedBill?.appointmentId?._id) {
         await Appointment.findByIdAndUpdate(
-          updatedBill.appointmentId,
+          updatedBill.appointmentId._id,
           { paymentStatus: "Successful" },
           { session }
         );
@@ -417,11 +413,12 @@ export const verifyRazorpayPayment = async (req, res, next) => {
     await dispatchNotification({
       userId: req.user.userId,
       title: "Payment Confirmed",
-      message: `Payment of ₹${updatedPayment.amount} received. Receipt: ${updatedPayment.receiptNumber}`,
+      message: `Payment of ₹${updatedPayment.amount} via ${updatedPayment.paymentMethod} verified. Receipt: ${updatedPayment.receiptNumber}`,
       type: "payment_confirmation",
       channels: ["in_app", "email"],
       metadata: {
         paymentId: updatedPayment._id.toString(),
+        transactionId: updatedPayment.transactionId,
         receiptNumber: updatedPayment.receiptNumber,
       },
     });
@@ -434,20 +431,18 @@ export const verifyRazorpayPayment = async (req, res, next) => {
       resourceId: updatedPayment._id,
       outcome: "Success",
       ipAddress: req.ip,
-      details: { receiptNumber: updatedPayment.receiptNumber },
+      details: {
+        gatewayProvider: "CASHFREE",
+        orderId,
+        receiptNumber: updatedPayment.receiptNumber,
+      },
     });
 
     return res.status(200).json({
       success: true,
       message: "Payment verified and confirmed.",
       data: {
-        payment: {
-          _id: updatedPayment._id,
-          status: updatedPayment.status,
-          amount: updatedPayment.amount,
-          receiptNumber: updatedPayment.receiptNumber,
-          paidAt: updatedPayment.paidAt,
-        },
+        payment: updatedPayment,
         bill: updatedBill,
       },
     });
@@ -459,52 +454,106 @@ export const verifyRazorpayPayment = async (req, res, next) => {
 };
 
 /**
- * POST /api/v1/payments/webhook
- * Validates X-Razorpay-Signature and processes payment/refund events idempotently.
+ * POST /api/v1/payments/record-failure
+ * Marks a pending order as Failed when checkout fails or is cancelled.
  */
-export const handleRazorpayWebhook = async (req, res, next) => {
-  const session = await mongoose.startSession();
+export const recordPaymentFailure = async (req, res, next) => {
   try {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
-    const signature = req.headers["x-razorpay-signature"];
-
-    if (!isConfigured(webhookSecret)) {
-      return res.status(503).json({
+    const { orderId, reason } = req.body;
+    if (!orderId) {
+      return res.status(400).json({
         success: false,
-        message: "RAZORPAY_WEBHOOK_SECRET is not configured.",
+        message: "orderId is required.",
       });
     }
 
+    const patient = await Patient.findOne({ userId: req.user.userId }).lean();
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        message: "Patient profile not found.",
+      });
+    }
+
+    const payment = await Payment.findOneAndUpdate(
+      { gatewayOrderId: orderId, patientId: patient._id, status: "Pending" },
+      {
+        $set: {
+          status: "Failed",
+          failureReason: reason
+            ? String(reason).trim()
+            : "Payment failed or cancelled during checkout.",
+        },
+      },
+      { new: true }
+    );
+
+    if (payment) {
+      const bill = await Bill.findById(payment.billId).lean();
+      if (bill?.appointmentId) {
+        await Appointment.findByIdAndUpdate(bill.appointmentId, {
+          paymentStatus: "Failed",
+        });
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Payment failure recorded. Bill remains Payment Due.",
+      data: payment,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * POST /api/v1/payments/webhook
+ * Validates Cashfree x-webhook-signature header and updates Payment/Bill/Appointment idempotently.
+ */
+export const handlePaymentWebhook = async (req, res, next) => {
+  const session = await mongoose.startSession();
+  try {
+    const { configured } = getCashfreeConfig();
+    if (!configured) {
+      return res.status(503).json({
+        success: false,
+        message: "Cashfree webhook secret is not configured.",
+      });
+    }
+
+    const signature = req.headers["x-webhook-signature"];
+    const timestamp = req.headers["x-webhook-timestamp"];
     const rawBody = req.rawBody
       ? req.rawBody.toString("utf8")
       : JSON.stringify(req.body);
-    const expected = crypto
-      .createHmac("sha256", webhookSecret)
-      .update(rawBody)
-      .digest("hex");
 
-    if (!safeTimingCompare(expected, signature)) {
+    if (!verifyCashfreeWebhookSignature({ rawBody, timestamp, signature })) {
       return res.status(400).json({
         success: false,
-        message: "Invalid webhook signature.",
+        message: "Invalid Cashfree webhook signature.",
       });
     }
 
-    const event = req.body?.event;
-    const entity = req.body?.payload?.payment?.entity;
-    const refundEntity = req.body?.payload?.refund?.entity;
+    const eventType = req.body?.type;
+    const orderId = req.body?.data?.order?.order_id;
+    const cfPayment = req.body?.data?.payment;
+    const refund = req.body?.data?.refund;
 
-    if (event === "payment.captured" && entity?.order_id) {
+    if (eventType === "PAYMENT_SUCCESS_WEBHOOK" && orderId) {
       await session.withTransaction(async () => {
         const payment = await Payment.findOne({
-          razorpayOrderId: entity.order_id,
+          gatewayOrderId: orderId,
         }).session(session);
-        if (!payment || payment.status === "Successful") return; // Idempotent
+        if (!payment || payment.status === "Successful") return;
 
-        payment.razorpayPaymentId = entity.id;
+        const suffix = makeUniqueSuffix();
+        payment.gatewayPaymentId = cfPayment?.cf_payment_id
+          ? String(cfPayment.cf_payment_id)
+          : payment.gatewayPaymentId;
+        payment.transactionId = payment.transactionId || `TXN-${suffix}`;
+        payment.receiptNumber = payment.receiptNumber || `RCPT-${suffix}`;
         payment.status = "Successful";
-        payment.receiptNumber =
-          payment.receiptNumber || `RCPT-${Date.now().toString(36).toUpperCase()}`;
         payment.paidAt = payment.paidAt || new Date();
         await payment.save({ session });
 
@@ -521,20 +570,39 @@ export const handleRazorpayWebhook = async (req, res, next) => {
           );
         }
       });
-    } else if (event === "payment.failed" && entity?.order_id) {
-      await Payment.findOneAndUpdate(
-        { razorpayOrderId: entity.order_id, status: "Pending" },
-        { status: "Failed" }
+    } else if (eventType === "PAYMENT_FAILED_WEBHOOK" && orderId) {
+      const payment = await Payment.findOneAndUpdate(
+        { gatewayOrderId: orderId, status: "Pending" },
+        {
+          $set: {
+            status: "Failed",
+            failureReason:
+              cfPayment?.payment_message || "Payment failed at gateway.",
+          },
+        },
+        { new: true }
       );
-    } else if (event === "refund.processed" && refundEntity?.payment_id) {
+      if (payment) {
+        const bill = await Bill.findById(payment.billId).lean();
+        if (bill?.appointmentId) {
+          await Appointment.findByIdAndUpdate(bill.appointmentId, {
+            paymentStatus: "Failed",
+          });
+        }
+      }
+    } else if (
+      eventType === "REFUND_STATUS_WEBHOOK" &&
+      orderId &&
+      refund?.refund_status === "SUCCESS"
+    ) {
       await session.withTransaction(async () => {
         const payment = await Payment.findOne({
-          razorpayPaymentId: refundEntity.payment_id,
+          gatewayOrderId: orderId,
         }).session(session);
-        if (!payment || payment.status === "Refunded") return; // Idempotent
+        if (!payment || payment.status === "Refunded") return;
 
         payment.status = "Refunded";
-        payment.refundId = refundEntity.id;
+        payment.refundId = refund.cf_refund_id || refund.refund_id;
         await payment.save({ session });
 
         const bill = await Bill.findByIdAndUpdate(
@@ -562,7 +630,7 @@ export const handleRazorpayWebhook = async (req, res, next) => {
 
 /**
  * POST /api/v1/payments/:id/refund
- * Initiates a Razorpay refund outside any DB transaction, then updates Payment, Bill, and Appointment.
+ * Initiates a Cashfree refund outside any DB transaction, then updates Payment, Bill, and Appointment.
  */
 export const refundPayment = async (req, res, next) => {
   const session = await mongoose.startSession();
@@ -585,29 +653,23 @@ export const refundPayment = async (req, res, next) => {
       }
     }
 
-    if (payment.status !== "Successful" || !payment.razorpayPaymentId) {
+    if (payment.status !== "Successful" || payment.gatewayProvider !== "CASHFREE") {
       return res.status(400).json({
         success: false,
-        message: "Only Successful payments with a Razorpay payment ID can be refunded.",
+        message: "Only verified Cashfree payments can be refunded via gateway.",
       });
     }
 
-    const razorpay = getRazorpayClient();
-    if (!razorpay) {
-      return res.status(503).json({
-        success: false,
-        message: "Razorpay keys are not configured on the server.",
-      });
-    }
-
-    // External API call BEFORE DB transaction
-    const refund = await razorpay.payments.refund(payment.razorpayPaymentId, {
-      amount: Math.round(payment.amount * 100),
+    const refundId = `REF-${makeUniqueSuffix()}`;
+    const refund = await createCashfreeRefund({
+      orderId: payment.gatewayOrderId,
+      refundAmount: payment.amount,
+      refundId,
     });
 
     await session.withTransaction(async () => {
       payment.status = "Refunded";
-      payment.refundId = refund.id;
+      payment.refundId = refund.cf_refund_id || refund.refund_id || refundId;
       await payment.save({ session });
 
       const bill = await Bill.findByIdAndUpdate(
@@ -632,13 +694,608 @@ export const refundPayment = async (req, res, next) => {
       resourceId: payment._id,
       outcome: "Success",
       ipAddress: req.ip,
-      details: { refundId: refund.id },
+      details: { refundId: payment.refundId },
     });
 
     return res.status(200).json({
       success: true,
       message: "Payment refunded successfully.",
       data: payment,
+    });
+  } catch (error) {
+    return next(error);
+  } finally {
+    await session.endSession();
+  }
+};
+
+/**
+ * POST /api/v1/payments/demo
+ * Local sandbox/demo fallback used ONLY when Cashfree credentials are not yet set in backend/.env.
+ */
+export const processDemoPayment = async (req, res, next) => {
+  const session = await mongoose.startSession();
+  try {
+    const { billId, outcome, paymentMethod, failureReason } = req.body;
+    const normalizedOutcome = String(outcome || "").trim().toUpperCase();
+    const safeMethod = normalizePaymentMethod(paymentMethod, "UPI");
+
+    if (!billId || !["SUCCESS", "FAILED"].includes(normalizedOutcome)) {
+      return res.status(400).json({
+        success: false,
+        message: "billId and valid outcome ('SUCCESS' or 'FAILED') are required.",
+      });
+    }
+
+    const patient = await Patient.findOne({ userId: req.user.userId }).lean();
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        message: "Patient profile not found.",
+      });
+    }
+
+    const bill = await Bill.findOne({ _id: billId, patientId: patient._id })
+      .populate("appointmentId", "bookingCode appointmentDate timeSlot status")
+      .populate({
+        path: "doctorId",
+        select: "specialization userId",
+        populate: { path: "userId", select: "name" },
+      })
+      .populate("hospitalId", "name address contact")
+      .lean();
+    if (!bill) {
+      return res.status(404).json({
+        success: false,
+        message: "Bill not found.",
+      });
+    }
+
+    if (bill.status === "Cancelled") {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot pay a cancelled bill.",
+      });
+    }
+
+    if (!PAYABLE_BILL_STATUSES.includes(bill.status)) {
+      return res.status(409).json({
+        success: false,
+        message: `Bill is already ${bill.status}. Duplicate payment prevented.`,
+      });
+    }
+
+    if (bill.appointmentId && bill.appointmentId.status !== "Completed") {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Payment is only available after the doctor marks your consultation as Completed.",
+      });
+    }
+
+    const verifiedAmount = bill.totalAmount;
+    const uniqueSuffix = makeUniqueSuffix();
+    const transactionId = `TXN-${uniqueSuffix}`;
+    const demoOrderId = `DEMO-ORD-${uniqueSuffix}`;
+
+    if (normalizedOutcome === "FAILED") {
+      const failedPayment = await Payment.create({
+        billId: bill._id,
+        patientId: patient._id,
+        gatewayProvider: "DEMO",
+        gatewayOrderId: demoOrderId,
+        transactionId,
+        amount: verifiedAmount,
+        currency: "INR",
+        paymentMode: "DEMO",
+        paymentMethod: safeMethod,
+        failureReason: failureReason || "Payment declined during checkout.",
+        status: "Failed",
+      });
+
+      if (bill.appointmentId?._id) {
+        await Appointment.findByIdAndUpdate(bill.appointmentId._id, {
+          paymentStatus: "Failed",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message:
+          "Payment attempt failed. Your bill remains Payment Due — you can retry anytime.",
+        data: {
+          outcome: "FAILED",
+          payment: failedPayment,
+          bill,
+        },
+      });
+    }
+
+    let createdPayment;
+    let updatedBill;
+    const receiptNumber = `RCPT-${uniqueSuffix}`;
+
+    await session.withTransaction(async () => {
+      updatedBill = await Bill.findOneAndUpdate(
+        {
+          _id: bill._id,
+          patientId: patient._id,
+          status: { $in: PAYABLE_BILL_STATUSES },
+        },
+        { $set: { status: "Paid" } },
+        { new: true, session }
+      )
+        .populate("appointmentId", "bookingCode appointmentDate timeSlot status")
+        .populate({
+          path: "doctorId",
+          select: "specialization userId",
+          populate: { path: "userId", select: "name" },
+        })
+        .populate("hospitalId", "name address contact");
+
+      if (!updatedBill) {
+        const err = new Error(
+          "Bill is already Paid or cannot be paid. Duplicate payment prevented."
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const [paymentDoc] = await Payment.create(
+        [
+          {
+            billId: updatedBill._id,
+            patientId: patient._id,
+            gatewayProvider: "DEMO",
+            gatewayOrderId: demoOrderId,
+            gatewayPaymentId: transactionId,
+            transactionId,
+            amount: verifiedAmount,
+            currency: "INR",
+            paymentMode: "DEMO",
+            paymentMethod: safeMethod,
+            status: "Successful",
+            receiptNumber,
+            paidAt: new Date(),
+          },
+        ],
+        { session }
+      );
+      createdPayment = paymentDoc;
+
+      if (updatedBill.appointmentId?._id) {
+        await Appointment.findByIdAndUpdate(
+          updatedBill.appointmentId._id,
+          { paymentStatus: "Successful" },
+          { session }
+        );
+      }
+    });
+
+    await dispatchNotification({
+      userId: req.user.userId,
+      title: "Demo Payment Confirmed",
+      message: `Demo payment of ₹${verifiedAmount} via ${safeMethod} for ${bill.billNumber} succeeded. Receipt: ${receiptNumber}`,
+      type: "payment_confirmation",
+      channels: ["in_app"],
+      metadata: {
+        paymentId: createdPayment._id.toString(),
+        transactionId,
+        receiptNumber,
+        paymentMethod: safeMethod,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Demo payment successful via ${safeMethod}!`,
+      data: {
+        outcome: "SUCCESS",
+        payment: createdPayment,
+        bill: updatedBill,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  } finally {
+    await session.endSession();
+  }
+};
+
+/**
+ * POST /api/v1/payments/upi-manual/submit
+ * Records a patient's manual UPI transaction reference with status "Pending Verification".
+ * NEVER auto-approves or generates a Paid receipt before admin verification.
+ */
+export const submitManualUpiPayment = async (req, res, next) => {
+  try {
+    const { billId, transactionRef } = req.body;
+    const cleanedRef = String(transactionRef || "")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "");
+
+    if (!billId || !cleanedRef) {
+      return res.status(400).json({
+        success: false,
+        message: "billId and UPI transaction reference number are required.",
+      });
+    }
+
+    if (!/^[A-Z0-9-]{6,40}$/.test(cleanedRef)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Invalid transaction reference format. Enter 6–40 alphanumeric characters (UTR / Ref No.).",
+      });
+    }
+
+    const patient = await Patient.findOne({ userId: req.user.userId }).lean();
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        message: "Patient profile not found.",
+      });
+    }
+
+    const bill = await Bill.findOne({ _id: billId, patientId: patient._id })
+      .populate("appointmentId", "bookingCode appointmentDate status")
+      .populate("hospitalId", "name")
+      .lean();
+    if (!bill) {
+      return res.status(404).json({
+        success: false,
+        message: "Bill not found.",
+      });
+    }
+
+    if (bill.status === "Cancelled") {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot submit payment for a cancelled bill.",
+      });
+    }
+
+    if (!PAYABLE_BILL_STATUSES.includes(bill.status)) {
+      return res.status(409).json({
+        success: false,
+        message: `Bill is already ${bill.status}. Duplicate payment prevented.`,
+      });
+    }
+
+    if (bill.appointmentId && bill.appointmentId.status !== "Completed") {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Payment is only available after the doctor marks your consultation as Completed.",
+      });
+    }
+
+    // Prevent duplicate transaction references globally
+    const existingRef = await Payment.findOne({
+      upiTransactionRef: cleanedRef,
+    }).lean();
+    if (existingRef) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "This UPI transaction reference number has already been submitted.",
+      });
+    }
+
+    // Prevent duplicate pending verification submissions for the same bill
+    const existingPending = await Payment.findOne({
+      billId: bill._id,
+      status: "Pending Verification",
+    }).lean();
+    if (existingPending) {
+      return res.status(409).json({
+        success: false,
+        message: `A UPI payment submission (Ref: ${existingPending.upiTransactionRef}) is already pending verification for this bill.`,
+      });
+    }
+
+    const upi = getUpiConfig();
+    const suffix = makeUniqueSuffix();
+    const submission = await Payment.create({
+      billId: bill._id,
+      patientId: patient._id,
+      gatewayProvider: "UPI_MANUAL",
+      gatewayOrderId: `UPI-${suffix}`,
+      amount: bill.totalAmount,
+      currency: "INR",
+      paymentMode: "UPI_MANUAL",
+      paymentMethod: "UPI – Scan & Pay",
+      upiTransactionRef: cleanedRef,
+      upiIdUsed: upi.upiId || undefined,
+      submittedAt: new Date(),
+      status: "Pending Verification",
+    });
+
+    // Notify Super Admins about the pending UPI submission
+    const admins = await User.find({ role: "super_admin", isActive: true })
+      .select("_id")
+      .lean();
+    await Promise.all(
+      admins.map((admin) =>
+        dispatchNotification({
+          userId: admin._id,
+          title: "UPI Payment Verification Pending",
+          message: `Patient submitted UPI Ref ${cleanedRef} for ₹${bill.totalAmount} (Bill: ${bill.billNumber}). Please verify against merchant records.`,
+          type: "upi_verification_pending",
+          channels: ["in_app"],
+          metadata: {
+            paymentId: submission._id.toString(),
+            billId: bill._id.toString(),
+            upiTransactionRef: cleanedRef,
+          },
+        }).catch(() => {})
+      )
+    );
+
+    await logAuditEvent({
+      actorId: req.user.userId,
+      actorRole: req.user.role,
+      action: "UPI_PAYMENT_SUBMITTED",
+      resourceType: "Payment",
+      resourceId: submission._id,
+      outcome: "Success",
+      ipAddress: req.ip,
+      details: {
+        billNumber: bill.billNumber,
+        upiTransactionRef: cleanedRef,
+        amount: bill.totalAmount,
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      message:
+        "Payment reference submitted! Status is PENDING VERIFICATION. Your Paid receipt will be generated once an administrator verifies the transaction.",
+      data: submission,
+    });
+  } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "This UPI transaction reference number has already been submitted.",
+      });
+    }
+    return next(error);
+  }
+};
+
+/**
+ * GET /api/v1/payments/admin/upi-submissions
+ * Lists manual UPI payment submissions for authorized administrators.
+ */
+export const getAdminUpiSubmissions = async (req, res, next) => {
+  try {
+    const statusFilter = String(req.query.status || "all").trim();
+    const query = { gatewayProvider: "UPI_MANUAL" };
+    if (
+      statusFilter &&
+      statusFilter !== "all" &&
+      ["Pending Verification", "Successful", "Rejected"].includes(statusFilter)
+    ) {
+      query.status = statusFilter;
+    }
+
+    const submissions = await Payment.find(query)
+      .populate({
+        path: "patientId",
+        select: "userId",
+        populate: { path: "userId", select: "name email phone" },
+      })
+      .populate({
+        path: "billId",
+        select: "billNumber totalAmount status hospitalId doctorId appointmentId",
+        populate: [
+          { path: "hospitalId", select: "name" },
+          {
+            path: "doctorId",
+            select: "specialization userId",
+            populate: { path: "userId", select: "name" },
+          },
+          {
+            path: "appointmentId",
+            select: "bookingCode appointmentDate timeSlot status",
+          },
+        ],
+      })
+      .populate("verifiedBy", "name email role")
+      .sort({ submittedAt: -1, createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      data: submissions,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * PATCH /api/v1/payments/admin/upi-submissions/:id/verify
+ * Allows authorized admins to APPROVE or REJECT a pending manual UPI submission.
+ */
+export const verifyAdminUpiSubmission = async (req, res, next) => {
+  const session = await mongoose.startSession();
+  try {
+    const action = String(req.body?.action || "").trim().toUpperCase();
+    const note = String(req.body?.note || "").trim();
+
+    if (!["APPROVE", "REJECT"].includes(action)) {
+      return res.status(400).json({
+        success: false,
+        message: "Action must be 'APPROVE' or 'REJECT'.",
+      });
+    }
+
+    const existing = await Payment.findById(req.params.id).lean();
+    if (!existing || existing.gatewayProvider !== "UPI_MANUAL") {
+      return res.status(404).json({
+        success: false,
+        message: "UPI payment submission not found.",
+      });
+    }
+
+    if (existing.status !== "Pending Verification") {
+      return res.status(409).json({
+        success: false,
+        message: `Submission is already ${existing.status}.`,
+      });
+    }
+
+    if (action === "REJECT") {
+      const rejected = await Payment.findOneAndUpdate(
+        { _id: existing._id, status: "Pending Verification" },
+        {
+          $set: {
+            status: "Rejected",
+            verifiedBy: req.user.userId,
+            verifiedAt: new Date(),
+            verificationNote:
+              note || "Transaction reference could not be verified.",
+          },
+        },
+        { new: true }
+      );
+
+      const patient = await Patient.findById(existing.patientId).lean();
+      if (patient?.userId) {
+        await dispatchNotification({
+          userId: patient.userId,
+          title: "UPI Payment Verification Rejected",
+          message: `Your UPI submission (Ref: ${existing.upiTransactionRef}) for ₹${existing.amount} was rejected.${
+            note ? ` Note: ${note}` : ""
+          } Your bill remains Payment Due — please retry.`,
+          type: "upi_verification_rejected",
+          channels: ["in_app"],
+          metadata: { paymentId: existing._id.toString() },
+        });
+      }
+
+      await logAuditEvent({
+        actorId: req.user.userId,
+        actorRole: req.user.role,
+        action: "UPI_PAYMENT_REJECTED",
+        resourceType: "Payment",
+        resourceId: existing._id,
+        outcome: "Denied",
+        ipAddress: req.ip,
+        details: { upiTransactionRef: existing.upiTransactionRef, note },
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: "UPI submission rejected. Bill remains Payment Due.",
+        data: rejected,
+      });
+    }
+
+    // APPROVE path — atomic transaction
+    let approvedPayment;
+    let updatedBill;
+    const suffix = makeUniqueSuffix();
+    const transactionId = `TXN-${suffix}`;
+    const receiptNumber = `RCPT-${suffix}`;
+
+    await session.withTransaction(async () => {
+      updatedBill = await Bill.findOneAndUpdate(
+        {
+          _id: existing.billId,
+          status: { $in: PAYABLE_BILL_STATUSES },
+        },
+        { $set: { status: "Paid" } },
+        { new: true, session }
+      )
+        .populate("appointmentId", "bookingCode appointmentDate timeSlot status")
+        .populate({
+          path: "doctorId",
+          select: "specialization userId",
+          populate: { path: "userId", select: "name" },
+        })
+        .populate("hospitalId", "name address contact");
+
+      if (!updatedBill) {
+        const err = new Error(
+          "Bill is already Paid or cannot be marked Paid. Duplicate payment prevented."
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+
+      approvedPayment = await Payment.findOneAndUpdate(
+        { _id: existing._id, status: "Pending Verification" },
+        {
+          $set: {
+            status: "Successful",
+            transactionId,
+            receiptNumber,
+            gatewayPaymentId: existing.upiTransactionRef,
+            verifiedBy: req.user.userId,
+            verifiedAt: new Date(),
+            verificationNote: note || "Verified against merchant UPI records.",
+            paidAt: new Date(),
+          },
+        },
+        { new: true, session }
+      );
+
+      if (!approvedPayment) {
+        const err = new Error("Submission was already processed.");
+        err.statusCode = 409;
+        throw err;
+      }
+
+      if (updatedBill.appointmentId?._id) {
+        await Appointment.findByIdAndUpdate(
+          updatedBill.appointmentId._id,
+          { paymentStatus: "Successful" },
+          { session }
+        );
+      }
+    });
+
+    const patient = await Patient.findById(existing.patientId).lean();
+    if (patient?.userId) {
+      await dispatchNotification({
+        userId: patient.userId,
+        title: "UPI Payment Verified & Receipt Ready",
+        message: `Your UPI payment (Ref: ${existing.upiTransactionRef}) of ₹${existing.amount} has been verified! Receipt: ${receiptNumber}`,
+        type: "payment_confirmation",
+        channels: ["in_app"],
+        metadata: {
+          paymentId: approvedPayment._id.toString(),
+          transactionId,
+          receiptNumber,
+        },
+      });
+    }
+
+    await logAuditEvent({
+      actorId: req.user.userId,
+      actorRole: req.user.role,
+      action: "UPI_PAYMENT_APPROVED",
+      resourceType: "Payment",
+      resourceId: approvedPayment._id,
+      outcome: "Success",
+      ipAddress: req.ip,
+      details: {
+        upiTransactionRef: existing.upiTransactionRef,
+        transactionId,
+        receiptNumber,
+        note,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `UPI payment approved! Receipt ${receiptNumber} generated.`,
+      data: { payment: approvedPayment, bill: updatedBill },
     });
   } catch (error) {
     return next(error);

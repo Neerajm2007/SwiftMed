@@ -154,6 +154,7 @@ export default function PublicHeader() {
 
           <Link
             to="/emergency"
+            aria-label="Emergency SOS"
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-md bg-emergency text-on-emergency hover:opacity-90 font-label text-label-lg transition-opacity duration-state-change shadow-sm"
           >
             <span className="material-symbols-outlined text-lg" aria-hidden="true">
@@ -168,7 +169,7 @@ export default function PublicHeader() {
             aria-label="Toggle navigation menu"
             className="lg:hidden p-1.5 sm:p-2 rounded-md border border-outline-variant text-on-surface-variant hover:bg-surface-container-low"
           >
-            <span className="material-symbols-outlined text-xl">
+            <span className="material-symbols-outlined text-xl" aria-hidden="true">
               {mobileOpen ? "close" : "menu"}
             </span>
           </button>
