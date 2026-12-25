@@ -136,13 +136,23 @@ export const getPublicSpecializations = async (req, res, next) => {
       Department.distinct("name", { isActive: true }),
     ]);
 
+    const normalizeSpecLabel = (raw) => {
+      const cleaned = String(raw || "").trim();
+      if (!cleaned) return "";
+      const lower = cleaned.toLowerCase();
+      if (lower === "cardiologist" || lower === "cardiology") {
+        return "Cardiology";
+      }
+      return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    };
+
     const uniqueMap = new Map();
     for (const raw of [...doctorSpecs, ...deptNames]) {
-      const cleaned = String(raw || "").trim();
-      if (!cleaned) continue;
-      const key = cleaned.toLowerCase();
+      const normalized = normalizeSpecLabel(raw);
+      if (!normalized) continue;
+      const key = normalized.toLowerCase();
       if (!uniqueMap.has(key)) {
-        uniqueMap.set(key, cleaned);
+        uniqueMap.set(key, normalized);
       }
     }
 
@@ -172,7 +182,12 @@ export const getPublicDoctors = async (req, res, next) => {
     };
 
     if (specialization) {
-      filter.specialization = new RegExp(specialization.trim(), "i");
+      const s = specialization.trim();
+      if (/^(cardiology|cardiologist)$/i.test(s)) {
+        filter.specialization = /^(cardiology|cardiologist)$/i;
+      } else {
+        filter.specialization = new RegExp(s, "i");
+      }
     }
     if (hospitalId) {
       filter.hospitalId = hospitalId;
