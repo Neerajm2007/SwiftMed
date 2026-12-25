@@ -219,7 +219,9 @@ export const createPaymentOrder = async (req, res, next) => {
       .padStart(10, "9");
 
     const frontendBase = (
-      process.env.FRONTEND_URL || `${req.protocol}://${req.get("host")}`
+      process.env.FRONTEND_URL ||
+      process.env.CLIENT_URL?.split(",")[0]?.trim() ||
+      `${req.protocol}://${req.get("host")}`
     ).replace(/\/+$/, "");
 
     const order = await createCashfreeOrder({
@@ -228,6 +230,7 @@ export const createPaymentOrder = async (req, res, next) => {
       orderCurrency: "INR",
       orderNote: `SwiftMed consultation bill ${bill.billNumber}`,
       returnUrl: `${frontendBase}/patient/billing?order_id=${encodeURIComponent(orderId)}`,
+      notifyUrl: `${frontendBase}/api/v1/payments/webhook`,
       customer: {
         id: patient._id.toString(),
         name: user?.name || "SwiftMed Patient",
@@ -337,6 +340,16 @@ export const verifyPayment = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: `Payment is not completed (status: ${cfOrder.order_status}). Your bill remains Payment Due.`,
+      });
+    }
+
+    if (
+      String(cfOrder.order_currency || "").toUpperCase() !==
+      String(paymentRecord.currency || "INR").toUpperCase()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Verified payment currency does not match consultation bill (INR required).",
       });
     }
 
@@ -540,12 +553,40 @@ export const handlePaymentWebhook = async (req, res, next) => {
     const cfPayment = req.body?.data?.payment;
     const refund = req.body?.data?.refund;
 
+    const orderAmount = req.body?.data?.order?.order_amount;
+    const orderCurrency = req.body?.data?.order?.order_currency;
+
     if (eventType === "PAYMENT_SUCCESS_WEBHOOK" && orderId) {
+      let webhookMismatch = "";
       await session.withTransaction(async () => {
         const payment = await Payment.findOne({
           gatewayOrderId: orderId,
         }).session(session);
         if (!payment || payment.status === "Successful") return;
+
+        // Verify currency and amount strictly before marking PAID
+        const expectedCurrency = String(payment.currency || "INR").toUpperCase();
+        if (
+          orderCurrency &&
+          String(orderCurrency).toUpperCase() !== expectedCurrency
+        ) {
+          webhookMismatch = `Webhook currency mismatch: expected ${expectedCurrency}, got ${orderCurrency}`;
+          return;
+        }
+        if (
+          orderAmount !== undefined &&
+          orderAmount !== null &&
+          Math.abs(Number(orderAmount) - Number(payment.amount)) > 0.01
+        ) {
+          webhookMismatch = `Webhook amount mismatch: expected ${payment.amount}, got ${orderAmount}`;
+          return;
+        }
+
+        const existingBill = await Bill.findById(payment.billId).session(session);
+        if (!existingBill || existingBill.status === "Cancelled") {
+          webhookMismatch = "Cannot verify webhook payment for a cancelled bill.";
+          return;
+        }
 
         const suffix = makeUniqueSuffix();
         payment.gatewayPaymentId = cfPayment?.cf_payment_id
@@ -570,14 +611,31 @@ export const handlePaymentWebhook = async (req, res, next) => {
           );
         }
       });
-    } else if (eventType === "PAYMENT_FAILED_WEBHOOK" && orderId) {
+
+      if (webhookMismatch) {
+        return res.status(400).json({
+          success: false,
+          message: webhookMismatch,
+        });
+      }
+    } else if (
+      (eventType === "PAYMENT_FAILED_WEBHOOK" ||
+        eventType === "PAYMENT_USER_DROPPED_WEBHOOK" ||
+        eventType === "PAYMENT_EXPIRED_WEBHOOK") &&
+      orderId
+    ) {
       const payment = await Payment.findOneAndUpdate(
         { gatewayOrderId: orderId, status: "Pending" },
         {
           $set: {
             status: "Failed",
             failureReason:
-              cfPayment?.payment_message || "Payment failed at gateway.",
+              cfPayment?.payment_message ||
+              (eventType === "PAYMENT_EXPIRED_WEBHOOK"
+                ? "Payment session expired."
+                : eventType === "PAYMENT_USER_DROPPED_WEBHOOK"
+                ? "Payment cancelled by user."
+                : "Payment failed at gateway."),
           },
         },
         { new: true }
@@ -590,6 +648,20 @@ export const handlePaymentWebhook = async (req, res, next) => {
           });
         }
       }
+    } else if (
+      eventType === "PAYMENT_PENDING_WEBHOOK" &&
+      orderId
+    ) {
+      // Explicitly keep status Pending — never mark Paid or generate receipt
+      await Payment.findOneAndUpdate(
+        { gatewayOrderId: orderId, status: "Pending" },
+        {
+          $set: {
+            failureReason:
+              cfPayment?.payment_message || "Payment is still processing at gateway.",
+          },
+        }
+      );
     } else if (
       eventType === "REFUND_STATUS_WEBHOOK" &&
       orderId &&
