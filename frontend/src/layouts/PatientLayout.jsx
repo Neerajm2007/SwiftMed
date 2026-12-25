@@ -98,7 +98,7 @@ export default function PatientLayout({ title = "Patient Overview", children }) 
                   <span className="material-symbols-outlined">close</span>
                 </button>
               </div>
-              <nav className="flex flex-col gap-1">
+              <nav aria-label="Patient Sidebar" className="flex flex-col gap-1">
                 {NAV_ITEMS.map((item) => (
                   <NavLink
                     key={item.to}

@@ -32,6 +32,8 @@ const payStatusBadgeCls = (label) => {
       return "bg-accent-container text-on-accent-container";
     case "PAYMENT DUE":
       return "bg-warning-container text-on-warning-container";
+    case "PENDING VERIFICATION":
+      return "bg-warning-container/70 text-on-warning-container";
     case "FAILED":
       return "bg-emergency-container text-on-emergency-container";
     case "REFUNDED":
@@ -134,13 +136,21 @@ export default function PatientDashboardPage() {
     }
   };
 
+  const hasPendingVerification = (billId) =>
+    payments.some(
+      (p) =>
+        String(p.billId?._id || p.billId || "") === String(billId) &&
+        p.status === "Pending Verification"
+    );
+
   const upcomingAppointments = appointments.filter(
     (a) => a.status === "Scheduled"
   );
   const dueBills = bills.filter(
     (b) =>
       (b.status === "Payment Due" || b.status === "Unpaid") &&
-      (!b.appointmentId || b.appointmentId.status === "Completed")
+      (!b.appointmentId || b.appointmentId.status === "Completed") &&
+      !hasPendingVerification(b._id)
   );
 
   return (
@@ -527,6 +537,8 @@ export default function PatientDashboardPage() {
                     const isPaid = bill.status === "Paid";
                     const isCancelled = bill.status === "Cancelled";
                     const isRefunded = bill.status === "Refunded";
+                    const isPendingVerif =
+                      !isPaid && !isCancelled && !isRefunded && hasPendingVerification(bill._id);
                     const isCompleted =
                       !bill.appointmentId ||
                       bill.appointmentId.status === "Completed";
@@ -536,6 +548,8 @@ export default function PatientDashboardPage() {
                       ? "CANCELLED"
                       : isRefunded
                       ? "REFUNDED"
+                      : isPendingVerif
+                      ? "PENDING VERIFICATION"
                       : isCompleted
                       ? "PAYMENT DUE"
                       : "PENDING";

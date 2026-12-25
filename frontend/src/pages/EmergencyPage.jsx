@@ -72,7 +72,7 @@ const RELATIONSHIP_PRESETS = [
 ];
 
 export default function EmergencyPage() {
-  const { user, profile, isAuthenticated } = useAuth();
+  const { user, profile, isAuthenticated, loading: authLoading } = useAuth();
   const userId = user?._id || user?.id || "";
   const isPatient = isAuthenticated && user?.role === "patient";
 
@@ -826,7 +826,13 @@ export default function EmergencyPage() {
           </div>
         )}
 
-        {!isPatient ? (
+        {authLoading ? (
+          <section className="bg-surface rounded-xl border border-outline-variant p-8 shadow-sm text-center">
+            <p className="font-body text-body-md text-on-surface-variant">
+              Verifying your SwiftMed session...
+            </p>
+          </section>
+        ) : !isPatient ? (
           <section className="bg-surface rounded-xl border border-outline-variant p-8 shadow-sm text-center space-y-4">
             <h2 className="font-headline text-title-lg text-on-surface">
               Patient Sign-In Required for Personal SOS

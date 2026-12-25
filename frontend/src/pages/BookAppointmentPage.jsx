@@ -11,6 +11,15 @@ import {
 const todayIso = () =>
   new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
+const normalizeSpecialization = (raw) => {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.toLowerCase() === "cardiologist" || s.toLowerCase() === "cardiology") {
+    return "Cardiology";
+  }
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+
 export default function BookAppointmentPage() {
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
@@ -39,18 +48,26 @@ export default function BookAppointmentPage() {
         if (paramDocId) {
           const matched = list.find((d) => d._id === paramDocId);
           if (matched) {
-            setSelectedSpecialization(matched.specialization || "");
+            setSelectedSpecialization(
+              normalizeSpecialization(matched.specialization)
+            );
             setSelectedDoctorId(matched._id);
             return;
           }
         }
         const uniqueSpecs = Array.from(
-          new Set(list.map((d) => d.specialization).filter(Boolean))
+          new Set(
+            list
+              .map((d) => normalizeSpecialization(d.specialization))
+              .filter(Boolean)
+          )
         ).sort((a, b) => a.localeCompare(b));
         if (uniqueSpecs.length > 0) {
           const firstSpec = uniqueSpecs[0];
           setSelectedSpecialization(firstSpec);
-          const firstDoc = list.find((d) => d.specialization === firstSpec);
+          const firstDoc = list.find(
+            (d) => normalizeSpecialization(d.specialization) === firstSpec
+          );
           if (firstDoc) setSelectedDoctorId(firstDoc._id);
         }
       })
@@ -61,7 +78,11 @@ export default function BookAppointmentPage() {
   const specializations = useMemo(
     () =>
       Array.from(
-        new Set(doctors.map((d) => d.specialization).filter(Boolean))
+        new Set(
+          doctors
+            .map((d) => normalizeSpecialization(d.specialization))
+            .filter(Boolean)
+        )
       ).sort((a, b) => a.localeCompare(b)),
     [doctors]
   );
@@ -69,7 +90,11 @@ export default function BookAppointmentPage() {
   const filteredDoctors = useMemo(
     () =>
       selectedSpecialization
-        ? doctors.filter((d) => d.specialization === selectedSpecialization)
+        ? doctors.filter(
+            (d) =>
+              normalizeSpecialization(d.specialization) ===
+              selectedSpecialization
+          )
         : doctors,
     [doctors, selectedSpecialization]
   );
@@ -182,7 +207,11 @@ export default function BookAppointmentPage() {
                     const nextSpec = e.target.value;
                     setSelectedSpecialization(nextSpec);
                     const matching = nextSpec
-                      ? doctors.filter((d) => d.specialization === nextSpec)
+                      ? doctors.filter(
+                          (d) =>
+                            normalizeSpecialization(d.specialization) ===
+                            nextSpec
+                        )
                       : doctors;
                     setSelectedDoctorId(matching[0]?._id || "");
                   }}
