@@ -158,7 +158,19 @@ export default function DoctorDashboardPage() {
     (a) => a.status === "In Progress"
   ).length;
   const completedCount = completedAppointments.length;
-  const totalAssignedCount = scheduledCount + inProgressCount + completedCount;
+
+  // Distinct patients assigned to this doctor (matches /doctor/patients rule: Scheduled, In Progress, or Completed)
+  const totalAssignedCount = new Set(
+    appointments
+      .filter(
+        (a) =>
+          a.status === "Scheduled" ||
+          a.status === "In Progress" ||
+          a.status === "Completed"
+      )
+      .map((a) => String(a.patientId?._id || a.patientId || ""))
+      .filter(Boolean)
+  ).size;
 
   const displayedAppointments =
     activeTab === "completed"

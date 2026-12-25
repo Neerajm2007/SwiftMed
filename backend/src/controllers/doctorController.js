@@ -1110,7 +1110,11 @@ export const getDoctorPatients = async (req, res, next) => {
       });
     }
 
-    const appointments = await Appointment.find({ doctorId: doctor._id })
+    const ACTIVE_CARE_STATUSES = ["Scheduled", "In Progress", "Completed"];
+    const appointments = await Appointment.find({
+      doctorId: doctor._id,
+      status: { $in: ACTIVE_CARE_STATUSES },
+    })
       .select("patientId patientSnapshot appointmentDate status")
       .sort({ appointmentDate: -1 })
       .lean();
@@ -1213,10 +1217,11 @@ export const getDoctorPatientHistory = async (req, res, next) => {
       });
     }
 
-    // Strict treatment-relationship authorization check
+    // Strict treatment-relationship authorization check (excludes Cancelled / No-Show)
     const hasRelationship = await Appointment.exists({
       doctorId: doctor._id,
       patientId,
+      status: { $in: ["Scheduled", "In Progress", "Completed"] },
     });
     if (!hasRelationship) {
       await logAuditEvent({
