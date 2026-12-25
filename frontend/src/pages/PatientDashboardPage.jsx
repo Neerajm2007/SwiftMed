@@ -143,6 +143,21 @@ export default function PatientDashboardPage() {
         p.status === "Pending Verification"
     );
 
+  const getAppointmentPayBadge = (appt) => {
+    const linkedBill = bills.find(
+      (b) =>
+        String(b.appointmentId?._id || b.appointmentId || "") ===
+        String(appt._id)
+    );
+    if (linkedBill) {
+      if (linkedBill.status === "Paid") return "PAID";
+      if (linkedBill.status === "Refunded") return "REFUNDED";
+      if (linkedBill.status === "Cancelled") return "CANCELLED";
+      if (hasPendingVerification(linkedBill._id)) return "PENDING VERIFICATION";
+    }
+    return formatPayStatusLabel(appt.paymentStatus);
+  };
+
   const upcomingAppointments = appointments.filter(
     (a) => a.status === "Scheduled"
   );
@@ -334,7 +349,9 @@ export default function PatientDashboardPage() {
               </p>
             ) : (
               <div className="flex flex-col gap-3">
-                {appointments.map((appt) => (
+                {appointments.map((appt) => {
+                  const payLabel = getAppointmentPayBadge(appt);
+                  return (
                   <div
                     key={appt._id}
                     className="p-4 rounded-lg bg-surface-container-low border border-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -349,10 +366,10 @@ export default function PatientDashboardPage() {
                         </p>
                         <span
                           className={`px-2 py-0.5 rounded-full font-label text-[11px] ${payStatusBadgeCls(
-                            formatPayStatusLabel(appt.paymentStatus)
+                            payLabel
                           )}`}
                         >
-                          {formatPayStatusLabel(appt.paymentStatus)}
+                          {payLabel}
                         </span>
                       </div>
                       <p className="font-body text-body-md text-on-surface-variant">
@@ -383,7 +400,8 @@ export default function PatientDashboardPage() {
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
