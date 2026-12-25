@@ -175,6 +175,40 @@ export const getDoctorAppointmentsApi = async () => {
   return data;
 };
 
+export const getDoctorPatientsApi = async (search = "") => {
+  const { data } = await api.get("/doctor/patients", {
+    params: search ? { search } : {},
+  });
+  return data;
+};
+
+export const getDoctorPatientHistoryApi = async (patientId) => {
+  const { data } = await api.get(`/doctor/patients/${patientId}/history`);
+  return data;
+};
+
+export const getMyMedicalHistoryApi = async () => {
+  const { data } = await api.get("/patients/medical-history");
+  return data;
+};
+
+export const downloadAuthorizedMedicalRecordApi = async (
+  recordId,
+  originalName = "medical-report"
+) => {
+  const res = await api.get(`/medical-records/${recordId}/download`, {
+    responseType: "blob",
+  });
+  const blobUrl = URL.createObjectURL(res.data);
+  const a = document.createElement("a");
+  a.href = blobUrl;
+  a.download = originalName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+};
+
 export const getDoctorAppointmentByIdApi = async (appointmentId) => {
   const { data } = await api.get(`/doctor/appointments/${appointmentId}`);
   return data;

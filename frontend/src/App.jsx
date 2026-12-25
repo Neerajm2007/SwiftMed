@@ -14,10 +14,12 @@ import PatientBillingPage from "./pages/PatientBillingPage";
 import PatientNotificationsPage from "./pages/PatientNotificationsPage";
 import PatientPrescriptionsPage from "./pages/PatientPrescriptionsPage";
 import PatientMedicalRecordsPage from "./pages/PatientMedicalRecordsPage";
+import PatientMedicalHistoryPage from "./pages/PatientMedicalHistoryPage";
 import PatientProfilePage from "./pages/PatientProfilePage";
 import DoctorLoginPage from "./pages/DoctorLoginPage";
 import DoctorRegisterPage from "./pages/DoctorRegisterPage";
 import DoctorDashboardPage from "./pages/DoctorDashboardPage";
+import DoctorPatientRecordsPage from "./pages/DoctorPatientRecordsPage";
 import DoctorConsultationPage from "./pages/DoctorConsultationPage";
 import DoctorAvailabilityPage from "./pages/DoctorAvailabilityPage";
 import DepartmentAdminLoginPage from "./pages/DepartmentAdminLoginPage";
@@ -115,6 +117,14 @@ function App() {
             }
           />
           <Route
+            path="/patient/history"
+            element={
+              <ProtectedRoute allowedRoles={["patient"]}>
+                <PatientMedicalHistoryPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/patient/profile"
             element={
               <ProtectedRoute allowedRoles={["patient"]}>
@@ -129,6 +139,14 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={["doctor"]}>
                 <DoctorDashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/doctor/patients"
+            element={
+              <ProtectedRoute allowedRoles={["doctor"]}>
+                <DoctorPatientRecordsPage />
               </ProtectedRoute>
             }
           />

@@ -3,6 +3,8 @@ import {
   createPrescription,
   getDoctorAppointmentById,
   getDoctorAppointments,
+  getDoctorPatientHistory,
+  getDoctorPatients,
   getDoctorProfile,
   saveConsultation,
   updateAppointmentPatientDetails,
@@ -21,6 +23,8 @@ router.use(authenticateJWT, authorizeRoles("doctor"));
 
 router.get("/profile", getDoctorProfile);
 router.patch("/availability", updateDoctorAvailability);
+router.get("/patients", getDoctorPatients);
+router.get("/patients/:patientId/history", getDoctorPatientHistory);
 router.get("/appointments", getDoctorAppointments);
 router.get("/appointments/:id", getDoctorAppointmentById);
 router.patch("/appointments/:id/patient-details", updateAppointmentPatientDetails);

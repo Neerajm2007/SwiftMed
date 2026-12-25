@@ -8,6 +8,7 @@ const NAV_ITEMS = [
   { to: "/doctors", icon: "person_search", label: "Find Doctors" },
   { to: "/patient/book", icon: "calendar_add_on", label: "Book Appointment" },
   { to: "/patient/prescriptions", icon: "prescriptions", label: "Prescriptions" },
+  { to: "/patient/history", icon: "clinical_notes", label: "My Medical History" },
   { to: "/patient/records", icon: "folder_shared", label: "Medical Records" },
   { to: "/patient/rooms", icon: "bed", label: "Rooms & Beds" },
   { to: "/patient/billing", icon: "receipt_long", label: "Billing & Payments" },

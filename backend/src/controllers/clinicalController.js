@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import Appointment from "../models/Appointment.js";
+import Consultation from "../models/Consultation.js";
 import Doctor from "../models/Doctor.js";
 import MedicalRecord from "../models/MedicalRecord.js";
 import Patient from "../models/Patient.js";
@@ -582,6 +583,145 @@ export const deleteEmergencyContact = async (req, res, next) => {
       success: true,
       message: "Emergency contact deleted.",
       data: mergeGuardianIntoContacts(patient.toObject()),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * GET /api/v1/patients/medical-history
+ * Authenticated patient views ONLY their own complete medical history & timeline.
+ */
+export const getMyMedicalHistory = async (req, res, next) => {
+  try {
+    const patient = await Patient.findOne({ userId: req.user.userId })
+      .populate("userId", "name email phone")
+      .lean();
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        message: "Patient profile not found.",
+      });
+    }
+
+    const [appointments, consultations, prescriptions, medicalRecords] =
+      await Promise.all([
+        Appointment.find({ patientId: patient._id })
+          .populate({
+            path: "doctorId",
+            select: "specialization userId",
+            populate: { path: "userId", select: "name" },
+          })
+          .populate("hospitalId", "name")
+          .populate("departmentId", "name")
+          .sort({ appointmentDate: -1 })
+          .lean(),
+        Consultation.find({ patientId: patient._id })
+          .populate({
+            path: "doctorId",
+            select: "specialization registrationNumber userId",
+            populate: { path: "userId", select: "name" },
+          })
+          .sort({ consultedAt: -1 })
+          .lean(),
+        Prescription.find({ patientId: patient._id })
+          .populate({
+            path: "doctorId",
+            select: "specialization registrationNumber userId",
+            populate: { path: "userId", select: "name" },
+          })
+          .sort({ issuedAt: -1 })
+          .lean(),
+        MedicalRecord.find({ patientId: patient._id })
+          .sort({ uploadedAt: -1 })
+          .lean(),
+      ]);
+
+    const timeline = [];
+    for (const a of appointments) {
+      timeline.push({
+        id: `appt-${a._id}`,
+        type: "appointment",
+        date: a.appointmentDate || a.createdAt,
+        title: `Appointment — ${a.doctorId?.userId?.name || "Doctor"}`,
+        subtitle: [a.departmentId?.name, a.hospitalId?.name, a.status]
+          .filter(Boolean)
+          .join(" · "),
+        details: a.reason || "",
+        status: a.status,
+      });
+    }
+    for (const c of consultations) {
+      timeline.push({
+        id: `consult-${c._id}`,
+        type: "consultation",
+        date: c.consultedAt || c.createdAt,
+        title: `Diagnosis: ${c.diagnosis}`,
+        subtitle: `By ${c.doctorId?.userId?.name || "Doctor"}`,
+        details: [
+          c.chiefComplaints ? `Complaints: ${c.chiefComplaints}` : "",
+          c.observations ? `Observations: ${c.observations}` : "",
+        ]
+          .filter(Boolean)
+          .join(" | "),
+        vitals: c.vitals,
+      });
+    }
+    for (const p of prescriptions) {
+      timeline.push({
+        id: `rx-${p._id}`,
+        type: "prescription",
+        date: p.issuedAt || p.createdAt,
+        title: `Prescription ${p.prescriptionNumber}`,
+        subtitle: `${(p.medications || []).length} medicine(s) · By ${
+          p.doctorId?.userId?.name || "Doctor"
+        }`,
+        details: (p.medications || [])
+          .map((m) => `${m.name} (${m.dosage}, ${m.frequency})`)
+          .join(", "),
+        followUpDate: p.followUpDate || null,
+      });
+    }
+    for (const r of medicalRecords) {
+      timeline.push({
+        id: `rec-${r._id}`,
+        type: "report",
+        date: r.uploadedAt || r.createdAt,
+        title: r.title,
+        subtitle: `${r.recordType} · ${r.originalName}`,
+        recordId: r._id,
+        originalName: r.originalName,
+      });
+    }
+    timeline.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        patient: {
+          _id: patient._id,
+          patientCode: `PAT-${String(patient._id).slice(-6).toUpperCase()}`,
+          name: patient.userId?.name || "Patient",
+          phone: patient.userId?.phone || "",
+          email: patient.userId?.email || "",
+          dob: patient.dob || null,
+          gender: patient.gender || "",
+          bloodGroup: patient.bloodGroup || "",
+          medicalHistory: {
+            allergies: patient.medicalHistory?.allergies || [],
+            chronicConditions: patient.medicalHistory?.chronicConditions || [],
+            surgeries: patient.medicalHistory?.surgeries || [],
+            medications: patient.medicalHistory?.medications || [],
+            familyHistory: patient.medicalHistory?.familyHistory || "",
+          },
+        },
+        appointments,
+        consultations,
+        prescriptions,
+        medicalRecords,
+        timeline,
+      },
     });
   } catch (error) {
     return next(error);

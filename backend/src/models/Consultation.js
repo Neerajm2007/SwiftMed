@@ -48,6 +48,20 @@ const consultationSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    revisionHistory: {
+      type: [
+        {
+          editedAt: { type: Date, default: Date.now },
+          editedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+          previousVitals: { type: mongoose.Schema.Types.Mixed },
+          previousChiefComplaints: { type: String, trim: true },
+          previousSymptoms: { type: String, trim: true },
+          previousObservations: { type: String, trim: true },
+          previousDiagnosis: { type: String, trim: true },
+        },
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true,

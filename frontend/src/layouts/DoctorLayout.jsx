@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 
 const NAV_ITEMS = [
   { to: "/doctor/dashboard", icon: "dashboard", label: "Dashboard" },
+  { to: "/doctor/patients", icon: "folder_shared", label: "Patient Records" },
   { to: "/doctor/availability", icon: "schedule", label: "Availability & Fees" },
   { to: "/doctors", icon: "person_search", label: "Public Directory" },
 ];
