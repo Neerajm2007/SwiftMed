@@ -4,7 +4,7 @@ const TOKEN_KEY = "swiftmed_token";
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "/api/v1",
-  timeout: 10000,
+  timeout: 25000,
   headers: {
     "Content-Type": "application/json",
   },

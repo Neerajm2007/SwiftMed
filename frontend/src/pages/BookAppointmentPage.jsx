@@ -8,7 +8,8 @@ import {
   getDoctorSlotsApi,
 } from "../services/api";
 
-const todayIso = () => new Date().toISOString().split("T")[0];
+const todayIso = () =>
+  new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 export default function BookAppointmentPage() {
   const [searchParams] = useSearchParams();
@@ -103,9 +104,14 @@ export default function BookAppointmentPage() {
       });
       setConfirmation(res.data?.appointment || null);
     } catch (err) {
-      setError(
-        err?.response?.data?.message || "Could not complete appointment booking."
-      );
+      const msg =
+        err?.response?.data?.message ||
+        (err?.code === "ECONNABORTED"
+          ? "Request timed out. Please refresh your dashboard to check if the appointment was saved before retrying."
+          : err?.message === "Network Error"
+          ? "Network error while contacting the server. Please check your connection and try again."
+          : "Could not complete appointment booking.");
+      setError(msg);
     } finally {
       setSubmitting(false);
     }

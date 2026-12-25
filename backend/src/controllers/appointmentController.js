@@ -30,6 +30,13 @@ export const createAppointment = async (req, res, next) => {
       });
     }
 
+    if (!mongoose.isValidObjectId(doctorId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid doctorId.",
+      });
+    }
+
     const normalizedDate = new Date(`${appointmentDate}T00:00:00.000Z`);
     if (Number.isNaN(normalizedDate.getTime())) {
       return res.status(400).json({
@@ -114,14 +121,14 @@ export const createAppointment = async (req, res, next) => {
       .populate("departmentId", "name code")
       .lean();
 
-    // Send automatic confirmation email ONLY after the appointment is saved in MongoDB.
-    // Failure is logged separately and never fails the booking response.
-    try {
-      const patientUser = await User.findById(req.user.userId)
-        .select("name email")
-        .lean();
-      if (patientUser?.email) {
-        await sendAppointmentConfirmationEmail({
+    // Send confirmation email asynchronously AFTER the appointment is saved in MongoDB
+    // so slow/blocked SMTP (e.g. Render free tier port 587) never delays or fails the booking response.
+    User.findById(req.user.userId)
+      .select("name email")
+      .lean()
+      .then((patientUser) => {
+        if (!patientUser?.email) return null;
+        return sendAppointmentConfirmationEmail({
           to: patientUser.email,
           patientName: patientUser.name,
           appointmentId: populated.bookingCode,
@@ -132,12 +139,19 @@ export const createAppointment = async (req, res, next) => {
           timeSlot: populated.timeSlot,
           bookingStatus: populated.status,
         });
-      }
-    } catch (emailErr) {
-      console.error(
-        `[SwiftMed Email] Failed to trigger appointment confirmation for ${populated.bookingCode}: ${emailErr.message}`
-      );
-    }
+      })
+      .then((emailResult) => {
+        if (emailResult?.status === "failed") {
+          console.error(
+            `[SwiftMed Email] Confirmation email failed for ${populated.bookingCode}: ${emailResult.error || emailResult.message}`
+          );
+        }
+      })
+      .catch((emailErr) => {
+        console.error(
+          `[SwiftMed Email] Failed to trigger appointment confirmation for ${populated.bookingCode}: ${emailErr.message}`
+        );
+      });
 
     return res.status(201).json({
       success: true,
@@ -200,6 +214,12 @@ export const getMyAppointments = async (req, res, next) => {
  */
 export const cancelMyAppointment = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid appointment ID.",
+      });
+    }
     const patient = await Patient.findOne({ userId: req.user.userId }).lean();
     if (!patient) {
       return res.status(404).json({
@@ -266,6 +286,12 @@ export const cancelMyAppointment = async (req, res, next) => {
  */
 export const rescheduleMyAppointment = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid appointment ID.",
+      });
+    }
     const { appointmentDate, timeSlot } = req.body;
     if (!appointmentDate || !timeSlot) {
       return res.status(400).json({

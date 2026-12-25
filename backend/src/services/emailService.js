@@ -44,6 +44,9 @@ const getTransporter = () => {
       user: cfg.user,
       pass: cfg.pass,
     },
+    connectionTimeout: 6000,
+    greetingTimeout: 6000,
+    socketTimeout: 8000,
   });
   cachedKey = key;
   return cachedTransporter;
