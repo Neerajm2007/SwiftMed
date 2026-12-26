@@ -158,6 +158,11 @@ export default function DoctorDashboardPage() {
     (a) => a.status === "In Progress"
   ).length;
   const completedCount = completedAppointments.length;
+  const completedUniquePatientsCount = new Set(
+    completedAppointments
+      .map((a) => String(a.patientId?._id || a.patientId || ""))
+      .filter(Boolean)
+  ).size;
 
   // Distinct patients assigned to this doctor (matches /doctor/patients rule: Scheduled, In Progress, or Completed)
   const totalAssignedCount = new Set(
@@ -248,10 +253,14 @@ export default function DoctorDashboardPage() {
           </div>
           <div className="bg-surface rounded-lg border border-outline-variant p-5 shadow-sm">
             <p className="font-label text-label-md text-on-surface-variant">
-              Completed
+              Completed Visits
             </p>
             <p className="font-headline text-headline-md text-on-accent-container tabular-nums mt-1">
               {completedCount}
+            </p>
+            <p className="font-body text-label-sm text-on-surface-variant mt-1">
+              Across {completedUniquePatientsCount} unique{" "}
+              {completedUniquePatientsCount === 1 ? "patient" : "patients"}
             </p>
           </div>
         </div>
