@@ -14,14 +14,65 @@ export const getEmailConfig = () => {
   const port = Number(process.env.EMAIL_PORT || 587);
   const user = (process.env.EMAIL_USER || "").trim();
   const pass = (process.env.EMAIL_PASS || "").trim();
+  const brevoApiKey = (process.env.BREVO_API_KEY || "").trim();
   const from = (process.env.EMAIL_FROM || user).trim();
-  const configured =
+  const smtpConfigured =
     isConfiguredValue(host) &&
     isConfiguredValue(user) &&
     isConfiguredValue(pass) &&
     Number.isFinite(port);
+  const brevoApiConfigured =
+    isConfiguredValue(brevoApiKey) && isConfiguredValue(from);
+  const configured = smtpConfigured || brevoApiConfigured;
 
-  return { host, port, user, pass, from, configured };
+  return {
+    host,
+    port,
+    user,
+    pass,
+    from,
+    brevoApiKey,
+    smtpConfigured,
+    brevoApiConfigured,
+    configured,
+  };
+};
+
+const sendViaBrevoHttpsApi = async ({
+  apiKey,
+  fromEmail,
+  fromName = "SwiftMed Healthcare",
+  to,
+  subject,
+  text,
+  html,
+}) => {
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: {
+      "api-key": apiKey,
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({
+      sender: { name: fromName, email: fromEmail },
+      to: [{ email: to }],
+      subject,
+      ...(text ? { textContent: text } : {}),
+      htmlContent: html,
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const errBody = await res.json();
+      detail = errBody?.message || errBody?.code || "";
+    } catch {}
+    throw new Error(`Brevo API HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
+  }
+  return res.json().catch(() => ({}));
 };
 
 let cachedTransporter = null;
@@ -136,8 +187,8 @@ export const sendEmergencyEmailAlerts = async ({
   }
 
   const cfg = getEmailConfig();
-  const transporter = getTransporter();
-  if (!transporter) {
+  const transporter = cfg.smtpConfigured ? getTransporter() : null;
+  if (!cfg.brevoApiConfigured && !transporter) {
     return {
       status: "not_configured",
       configured: false,
@@ -145,7 +196,7 @@ export const sendEmergencyEmailAlerts = async ({
       sent: [],
       failed: [],
       message:
-        "Brevo SMTP email is not configured on the server yet. Set EMAIL_HOST, EMAIL_PORT, EMAIL_USER, and EMAIL_PASS in backend/.env.",
+        "Brevo email is not configured on the server yet. Set BREVO_API_KEY (recommended for Render) or EMAIL_HOST/EMAIL_PORT/EMAIL_USER/EMAIL_PASS.",
     };
   }
 
@@ -235,13 +286,25 @@ export const sendEmergencyEmailAlerts = async ({
   await Promise.all(
     cleanRecipients.map(async (to) => {
       try {
-        await transporter.sendMail({
-          from: { name: "SwiftMed Emergency SOS", address: cfg.from },
-          to,
-          subject,
-          text: textLines.join("\n"),
-          html,
-        });
+        if (cfg.brevoApiConfigured) {
+          await sendViaBrevoHttpsApi({
+            apiKey: cfg.brevoApiKey,
+            fromEmail: cfg.from,
+            fromName: "SwiftMed Emergency SOS",
+            to,
+            subject,
+            text: textLines.join("\n"),
+            html,
+          });
+        } else {
+          await transporter.sendMail({
+            from: { name: "SwiftMed Emergency SOS", address: cfg.from },
+            to,
+            subject,
+            text: textLines.join("\n"),
+            html,
+          });
+        }
         sent.push(to);
       } catch (err) {
         console.error(
@@ -298,12 +361,12 @@ export const sendAppointmentConfirmationEmail = async ({
   }
 
   const cfg = getEmailConfig();
-  const transporter = getTransporter();
-  if (!transporter) {
+  const transporter = cfg.smtpConfigured ? getTransporter() : null;
+  if (!cfg.brevoApiConfigured && !transporter) {
     return {
       status: "not_configured",
       configured: false,
-      message: "SMTP email is not configured on the server.",
+      message: "Email is not configured on the server.",
     };
   }
 
@@ -359,19 +422,34 @@ export const sendAppointmentConfirmationEmail = async ({
   `;
 
   try {
-    const info = await transporter.sendMail({
-      from: { name: "SwiftMed Healthcare", address: cfg.from },
-      to: recipient,
-      subject,
-      text: textLines.join("\n"),
-      html,
-    });
+    let messageId = null;
+    if (cfg.brevoApiConfigured) {
+      const apiRes = await sendViaBrevoHttpsApi({
+        apiKey: cfg.brevoApiKey,
+        fromEmail: cfg.from,
+        fromName: "SwiftMed Healthcare",
+        to: recipient,
+        subject,
+        text: textLines.join("\n"),
+        html,
+      });
+      messageId = apiRes?.messageId || null;
+    } else {
+      const info = await transporter.sendMail({
+        from: { name: "SwiftMed Healthcare", address: cfg.from },
+        to: recipient,
+        subject,
+        text: textLines.join("\n"),
+        html,
+      });
+      messageId = info.messageId || null;
+    }
     return {
       status: "sent",
       configured: true,
-      messageId: info.messageId || null,
+      messageId,
       to: recipient,
-      message: `Appointment confirmation email accepted by SMTP for ${recipient}.`,
+      message: `Appointment confirmation email accepted for ${recipient}.`,
     };
   } catch (err) {
     console.error(
@@ -408,26 +486,40 @@ export const sendEmailViaBrevo = async ({ to, subject, html }) => {
       message: "Valid recipient email address is required.",
     };
   }
-  const transporter = getTransporter();
-  if (!transporter) {
+  const transporter = cfg.smtpConfigured ? getTransporter() : null;
+  if (!cfg.brevoApiConfigured && !transporter) {
     return {
       sent: false,
       status: "not_configured",
-      message: "SMTP transporter could not be initialized.",
+      message: "Email transporter could not be initialized.",
     };
   }
   try {
-    const info = await transporter.sendMail({
-      from: `"SwiftMed Dispatch" <${cfg.from}>`,
-      to: recipient,
-      subject,
-      html,
-    });
+    let messageId = null;
+    if (cfg.brevoApiConfigured) {
+      const apiRes = await sendViaBrevoHttpsApi({
+        apiKey: cfg.brevoApiKey,
+        fromEmail: cfg.from,
+        fromName: "SwiftMed Dispatch",
+        to: recipient,
+        subject,
+        html,
+      });
+      messageId = apiRes?.messageId || null;
+    } else {
+      const info = await transporter.sendMail({
+        from: `"SwiftMed Dispatch" <${cfg.from}>`,
+        to: recipient,
+        subject,
+        html,
+      });
+      messageId = info.messageId || null;
+    }
     return {
       sent: true,
       status: "sent",
-      messageId: info.messageId || null,
-      message: `Email accepted by SMTP for ${recipient}.`,
+      messageId,
+      message: `Email accepted for ${recipient}.`,
     };
   } catch (err) {
     return {
