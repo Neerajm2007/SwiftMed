@@ -33,6 +33,7 @@ import DepartmentEmergencyPage from "./pages/DepartmentEmergencyPage";
 import SuperAdminLoginPage from "./pages/SuperAdminLoginPage";
 import SuperAdminDashboardPage from "./pages/SuperAdminDashboardPage";
 import SuperAdminManagePage from "./pages/SuperAdminManagePage";
+import SuperAdminEmergencyPage from "./pages/SuperAdminEmergencyPage";
 import ChatbotWidget from "./components/ChatbotWidget";
 import ScrollToTop from "./components/ScrollToTop";
 
@@ -202,11 +203,7 @@ function App() {
           />
           <Route
             path="/department-admin/emergencies"
-            element={
-              <ProtectedRoute allowedRoles={["department_admin"]}>
-                <DepartmentEmergencyPage />
-              </ProtectedRoute>
-            }
+            element={<Navigate to="/department-admin/dashboard" replace />}
           />
 
           {/* Protected Super Admin Routes */}
@@ -215,6 +212,14 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={["super_admin"]}>
                 <SuperAdminDashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/super-admin/emergency-management"
+            element={
+              <ProtectedRoute allowedRoles={["super_admin"]}>
+                <SuperAdminEmergencyPage />
               </ProtectedRoute>
             }
           />

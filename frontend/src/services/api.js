@@ -370,6 +370,135 @@ export const getSuperAuditLogsApi = async () => {
   return data;
 };
 
+// Super Admin Emergency & Ambulance Management (super_admin only)
+export const getSaEmergencySummaryApi = async () => {
+  const { data } = await api.get("/super-admin/emergency-management/summary");
+  return data;
+};
+
+export const getSaAmbulancesApi = async (params = {}) => {
+  const { data } = await api.get("/super-admin/emergency-management/ambulances", {
+    params,
+  });
+  return data;
+};
+
+export const createSaAmbulanceApi = async (payload) => {
+  const { data } = await api.post(
+    "/super-admin/emergency-management/ambulances",
+    payload
+  );
+  return data;
+};
+
+export const updateSaAmbulanceApi = async (id, payload) => {
+  const { data } = await api.patch(
+    `/super-admin/emergency-management/ambulances/${id}`,
+    payload
+  );
+  return data;
+};
+
+export const deleteSaAmbulanceApi = async (id, hard = false) => {
+  const { data } = await api.delete(
+    `/super-admin/emergency-management/ambulances/${id}`,
+    { params: hard ? { hard: "true" } : {} }
+  );
+  return data;
+};
+
+export const getSaDriversApi = async (params = {}) => {
+  const { data } = await api.get("/super-admin/emergency-management/drivers", {
+    params,
+  });
+  return data;
+};
+
+export const createSaDriverApi = async (payload) => {
+  const { data } = await api.post(
+    "/super-admin/emergency-management/drivers",
+    payload
+  );
+  return data;
+};
+
+export const updateSaDriverApi = async (id, payload) => {
+  const { data } = await api.patch(
+    `/super-admin/emergency-management/drivers/${id}`,
+    payload
+  );
+  return data;
+};
+
+export const toggleSaDriverStatusApi = async (id, isActive) => {
+  const { data } = await api.patch(
+    `/super-admin/emergency-management/drivers/${id}/status`,
+    { isActive }
+  );
+  return data;
+};
+
+export const assignSaDriverToAmbulanceApi = async (id, ambulanceId) => {
+  const { data } = await api.patch(
+    `/super-admin/emergency-management/drivers/${id}/assign-ambulance`,
+    { ambulanceId }
+  );
+  return data;
+};
+
+export const getSaEmergenciesApi = async (params = {}) => {
+  const { data } = await api.get("/super-admin/emergency-management/emergencies", {
+    params,
+  });
+  return data;
+};
+
+export const getSaEmergencyDetailApi = async (id) => {
+  const { data } = await api.get(
+    `/super-admin/emergency-management/emergencies/${id}`
+  );
+  return data;
+};
+
+export const updateSaEmergencyStatusApi = async (id, status) => {
+  const { data } = await api.patch(
+    `/super-admin/emergency-management/emergencies/${id}/status`,
+    { status }
+  );
+  return data;
+};
+
+export const getSaAssignmentsApi = async (params = {}) => {
+  const { data } = await api.get("/super-admin/emergency-management/assignments", {
+    params,
+  });
+  return data;
+};
+
+export const createSaAssignmentApi = async (payload) => {
+  const { data } = await api.post(
+    "/super-admin/emergency-management/assignments",
+    payload
+  );
+  return data;
+};
+
+export const reassignSaAssignmentApi = async (id, payload) => {
+  const { data } = await api.post(
+    `/super-admin/emergency-management/assignments/${id}/reassign`,
+    payload
+  );
+  return data;
+};
+
+export const recordSaDriverResponseApi = async (id, payload) => {
+  const { data } = await api.patch(
+    `/super-admin/emergency-management/assignments/${id}/driver-response`,
+    payload
+  );
+  return data;
+};
+
 // Hospital & Room Management
 export const getRoomAvailabilityApi = async (params = {}) => {
   const { data } = await api.get("/rooms/availability", { params });

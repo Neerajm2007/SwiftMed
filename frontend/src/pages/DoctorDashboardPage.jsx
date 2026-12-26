@@ -145,7 +145,7 @@ export default function DoctorDashboardPage() {
     (a) => a.status === "Scheduled" || a.status === "In Progress"
   );
   const completedAppointments = appointments.filter(
-    (a) => a.status === "Completed" && a.bookingCode === "APT-MXWX0YLK-06NT"
+    (a) => a.status === "Completed"
   );
   const otherAppointments = appointments.filter(
     (a) => a.status === "Cancelled" || a.status === "No-Show"

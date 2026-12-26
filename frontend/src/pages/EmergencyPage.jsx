@@ -50,13 +50,14 @@ import {
   sortPrimaryFirst,
 } from "../utils/emergencyHelpers";
 
-const ACTIVE_STEPS = ["Emergency Requested", "Admin Notified"];
-
-const COMING_SOON_STEPS = [
+const ACTIVE_STEPS = [
+  "Emergency Requested",
+  "Admin Notified",
   "Ambulance Assigned",
+  "Driver Accepted",
   "Ambulance On the Way",
-  "Patient Picked Up",
-  "Emergency Completed",
+  "Arrived",
+  "Completed",
 ];
 
 const DEFAULT_EMERGENCY_NUMBER = "+919353983158";
@@ -697,25 +698,36 @@ export default function EmergencyPage() {
   };
 
   const isStepDone = (step, status) => {
-    if (step === "Emergency Requested") {
-      return [
-        "Emergency Requested",
-        "Requested",
-        "Admin Notified",
-        "Emergency Contacts Notified",
-        "Ambulance Assigned",
-        "Completed",
-      ].includes(status);
+    if (!status || status === "Cancelled") {
+      return false;
     }
-    if (step === "Admin Notified") {
-      return [
-        "Admin Notified",
-        "Emergency Contacts Notified",
-        "Ambulance Assigned",
-        "Completed",
-      ].includes(status);
-    }
-    return false;
+    const rank = {
+      Pending: 1,
+      "Emergency Requested": 1,
+      Requested: 1,
+      "Admin Notified": 2,
+      "Emergency Contacts Notified": 2,
+      Assigned: 3,
+      "Ambulance Assigned": 3,
+      Accepted: 4,
+      "Ambulance On the Way": 5,
+      "On the Way": 5,
+      Arrived: 6,
+      "Patient Picked Up": 6,
+      Completed: 7,
+    };
+    const stepRank = {
+      "Emergency Requested": 1,
+      "Admin Notified": 2,
+      "Ambulance Assigned": 3,
+      "Driver Accepted": 4,
+      "Ambulance On the Way": 5,
+      Arrived: 6,
+      Completed: 7,
+    };
+    const current = rank[status] || 0;
+    const target = stepRank[step] || 99;
+    return current >= target;
   };
 
   return (
@@ -1677,8 +1689,13 @@ export default function EmergencyPage() {
 
                       <div className="space-y-2">
                         <p className="font-label text-label-md text-on-surface">
-                          Hospital / Admin Notification Progress
+                          Emergency Response Progress
                         </p>
+                        {tracked.status === "Cancelled" && (
+                          <div className="p-2.5 rounded-md bg-emergency-container text-on-emergency-container text-label-md">
+                            This emergency request was cancelled.
+                          </div>
+                        )}
                         <ol className="space-y-1.5 text-body-md">
                           {ACTIVE_STEPS.map((step) => {
                             const done = isStepDone(step, tracked.status);
@@ -1702,23 +1719,48 @@ export default function EmergencyPage() {
                         </ol>
                       </div>
 
-                      <div className="space-y-1.5 pt-2 border-t border-outline-variant opacity-60">
-                        <p className="font-label text-label-sm text-on-surface-variant">
-                          Ambulance Dispatch (Coming Soon)
+                      <div className="space-y-2 pt-3 border-t border-outline-variant">
+                        <p className="font-label text-label-md text-on-surface">
+                          Assigned Ambulance Details
                         </p>
-                        <ol className="space-y-1 text-label-md text-outline">
-                          {COMING_SOON_STEPS.map((step) => (
-                            <li
-                              key={step}
-                              className="flex items-center justify-between gap-2"
-                            >
-                              <span>{step}</span>
-                              <span className="px-2 py-0.5 rounded bg-surface-container-low text-[10px]">
-                                Coming Soon
-                              </span>
-                            </li>
-                          ))}
-                        </ol>
+                        {tracked.ambulanceId &&
+                        typeof tracked.ambulanceId === "object" ? (
+                          <div className="p-3 rounded-lg bg-primary-container/40 border border-primary/25 space-y-1 text-body-sm text-on-surface">
+                            <p>
+                              <strong>Vehicle Number:</strong>{" "}
+                              {tracked.ambulanceId.vehicleNumber || "—"}
+                            </p>
+                            <p>
+                              <strong>Type:</strong>{" "}
+                              {tracked.ambulanceId.type || "Basic"}
+                            </p>
+                            <p>
+                              <strong>Driver:</strong>{" "}
+                              {tracked.ambulanceId.driverName || "—"}
+                            </p>
+                            <p>
+                              <strong>Driver Phone:</strong>{" "}
+                              {tracked.ambulanceId.driverPhone ? (
+                                <a
+                                  href={buildTelHref(
+                                    tracked.ambulanceId.driverPhone
+                                  )}
+                                  className="text-primary underline"
+                                >
+                                  {tracked.ambulanceId.driverPhone}
+                                </a>
+                              ) : (
+                                "Not available"
+                              )}
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-body-sm text-on-surface-variant">
+                            {tracked.status === "Cancelled"
+                              ? "No ambulance was dispatched for this cancelled request."
+                              : "Awaiting ambulance assignment from dispatch."}
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}

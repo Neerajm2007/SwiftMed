@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 
 const NAV_ITEMS = [
   { to: "/super-admin/dashboard", icon: "dashboard", label: "Dashboard" },
+  { to: "/super-admin/emergency-management", icon: "emergency", label: "Emergency Management" },
   { to: "/super-admin/manage?tab=hospitals", icon: "domain", label: "Hospitals" },
   { to: "/super-admin/manage?tab=departments", icon: "apartment", label: "Departments" },
   { to: "/super-admin/manage?tab=admins", icon: "manage_accounts", label: "Dept Admins" },

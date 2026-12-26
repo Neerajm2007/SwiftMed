@@ -10,7 +10,7 @@ import {
 
 const router = Router();
 
-router.use(authenticateJWT, authorizeRoles("department_admin", "super_admin"));
+router.use(authenticateJWT, authorizeRoles("super_admin"));
 
 router.get("/", getAmbulances);
 router.post("/", createAmbulance);

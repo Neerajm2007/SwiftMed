@@ -67,7 +67,18 @@ export default function SuperAdminDashboardPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <Link
+              to="/super-admin/emergency-management"
+              className="bg-surface rounded-xl border border-emergency/40 p-6 shadow-sm hover:border-emergency transition-colors"
+            >
+              <h2 className="font-headline text-title-lg text-emergency">
+                Emergency Management
+              </h2>
+              <p className="font-body text-body-md text-on-surface-variant mt-1">
+                Manage emergency requests, ambulances, drivers, and dispatch assignments.
+              </p>
+            </Link>
             <Link
               to="/super-admin/manage?tab=hospitals"
               className="bg-surface rounded-xl border border-outline-variant p-6 shadow-sm hover:border-primary transition-colors"

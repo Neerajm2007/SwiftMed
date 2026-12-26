@@ -127,9 +127,26 @@ const emergencyRequestSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Ambulance",
     },
+    driverId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Driver",
+      default: null,
+    },
+    activeAssignmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AmbulanceAssignment",
+      default: null,
+    },
     status: {
       type: String,
       enum: [
+        "Pending",
+        "Assigned",
+        "Accepted",
+        "Ambulance On the Way",
+        "Arrived",
+        "Completed",
+        "Cancelled",
         "Emergency Requested",
         "Requested",
         "Admin Notified",
@@ -137,10 +154,8 @@ const emergencyRequestSchema = new mongoose.Schema(
         "Ambulance Assigned",
         "On the Way",
         "Patient Picked Up",
-        "Completed",
-        "Cancelled",
       ],
-      default: "Emergency Requested",
+      default: "Pending",
     },
   },
   {

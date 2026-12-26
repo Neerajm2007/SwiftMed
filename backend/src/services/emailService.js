@@ -386,3 +386,54 @@ export const sendAppointmentConfirmationEmail = async ({
     };
   }
 };
+
+/**
+ * Generic Brevo SMTP email sender (reused by Super Admin ambulance driver dispatch notifications).
+ * Never fakes delivery — reports truthful sent/failed/not_configured status.
+ */
+export const sendEmailViaBrevo = async ({ to, subject, html }) => {
+  const cfg = getEmailConfig();
+  if (!cfg.configured) {
+    return {
+      sent: false,
+      status: "not_configured",
+      message: "Brevo SMTP email is not configured.",
+    };
+  }
+  const recipient = normalizeValidEmail(to);
+  if (!recipient) {
+    return {
+      sent: false,
+      status: "no_recipient",
+      message: "Valid recipient email address is required.",
+    };
+  }
+  const transporter = getTransporter();
+  if (!transporter) {
+    return {
+      sent: false,
+      status: "not_configured",
+      message: "SMTP transporter could not be initialized.",
+    };
+  }
+  try {
+    const info = await transporter.sendMail({
+      from: `"SwiftMed Dispatch" <${cfg.from}>`,
+      to: recipient,
+      subject,
+      html,
+    });
+    return {
+      sent: true,
+      status: "sent",
+      messageId: info.messageId || null,
+      message: `Email accepted by SMTP for ${recipient}.`,
+    };
+  } catch (err) {
+    return {
+      sent: false,
+      status: "failed",
+      message: `Email failed: ${err.message}`,
+    };
+  }
+};

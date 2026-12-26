@@ -7,7 +7,6 @@ const NAV_ITEMS = [
   { to: "/department-admin/doctors", icon: "stethoscope", label: "Manage Doctors" },
   { to: "/department-admin/appointments", icon: "event_note", label: "Appointments" },
   { to: "/department-admin/rooms", icon: "bed", label: "Rooms & Beds" },
-  { to: "/department-admin/emergencies", icon: "emergency", label: "Emergency & Ambulances" },
 ];
 
 export default function DepartmentAdminLayout({

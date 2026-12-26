@@ -91,23 +91,21 @@ router.get(
 router.get(
   "/",
   authenticateJWT,
-  authorizeRoles("department_admin", "super_admin"),
+  authorizeRoles("super_admin"),
   getAdminEmergencies
 );
 
 router.patch(
   "/:id/assign-ambulance",
   authenticateJWT,
-  authorizeRoles("department_admin", "super_admin"),
-  verifyDepartmentScope(resolveEmergencyDepartment),
+  authorizeRoles("super_admin"),
   assignAmbulance
 );
 
 router.patch(
   "/:id/status",
   authenticateJWT,
-  authorizeRoles("department_admin", "super_admin"),
-  verifyDepartmentScope(resolveEmergencyDepartment),
+  authorizeRoles("super_admin"),
   updateEmergencyStatus
 );
 

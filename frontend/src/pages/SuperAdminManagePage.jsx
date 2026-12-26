@@ -31,6 +31,8 @@ export default function SuperAdminManagePage() {
   const [upiFilter, setUpiFilter] = useState("Pending Verification");
   const [upiNotes, setUpiNotes] = useState({});
   const [upiBusyId, setUpiBusyId] = useState("");
+  const [togglingAdminId, setTogglingAdminId] = useState("");
+  const [togglingDoctorId, setTogglingDoctorId] = useState("");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
@@ -355,20 +357,49 @@ export default function SuperAdminManagePage() {
               {admins.map((a) => (
                 <div key={a._id} className="p-4 rounded-lg bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="font-label text-label-lg">{a.userId?.name} ({a.userId?.email})</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-label text-label-lg">{a.userId?.name} ({a.userId?.email})</p>
+                      <span className={`px-2 py-0.5 rounded-full font-label text-label-sm ${a.isActive ? "bg-accent-container text-on-accent-container" : "bg-emergency-container text-on-emergency-container"}`}>
+                        {a.isActive ? "Active" : "Inactive"}
+                      </span>
+                    </div>
                     <p className="text-body-md text-on-surface-variant">{a.departmentId?.name} &middot; {a.hospitalId?.name}</p>
                   </div>
                   <button
                     type="button"
+                    disabled={togglingAdminId === a._id}
                     onClick={async () => {
-                      await toggleSuperDeptAdminStatusApi(a._id, !a.isActive);
-                      await loadAll();
+                      const nextState = !a.isActive;
+                      const label = nextState ? "activate" : "deactivate";
+                      if (
+                        !window.confirm(
+                          `Are you sure you want to ${label} Department Admin "${a.userId?.name || a.userId?.email}"?`
+                        )
+                      ) {
+                        return;
+                      }
+                      setMsg("");
+                      setError("");
+                      setTogglingAdminId(a._id);
+                      try {
+                        await toggleSuperDeptAdminStatusApi(a._id, nextState);
+                        setMsg(`Department Admin ${nextState ? "activated" : "deactivated"} successfully.`);
+                        await loadAll();
+                      } catch (err) {
+                        setError(err?.response?.data?.message || "Failed to update Department Admin status.");
+                      } finally {
+                        setTogglingAdminId("");
+                      }
                     }}
-                    className={`px-3.5 py-2 rounded-md font-label text-label-md ${
+                    className={`px-3.5 py-2 rounded-md font-label text-label-md disabled:opacity-50 ${
                       a.isActive ? "border border-warning text-warning" : "bg-accent text-on-accent"
                     }`}
                   >
-                    {a.isActive ? "Deactivate" : "Activate"}
+                    {togglingAdminId === a._id
+                      ? "Updating..."
+                      : a.isActive
+                      ? "Deactivate"
+                      : "Activate"}
                   </button>
                 </div>
               ))}
@@ -425,29 +456,51 @@ export default function SuperAdminManagePage() {
               {doctors.map((doc) => (
                 <div key={doc._id} className="p-4 rounded-lg bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="font-label text-label-lg">{doc.userId?.name}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-label text-label-lg">{doc.userId?.name}</p>
+                      <span className={`px-2 py-0.5 rounded-full font-label text-label-sm ${doc.isActive ? "bg-accent-container text-on-accent-container" : "bg-emergency-container text-on-emergency-container"}`}>
+                        {doc.isActive ? "Active" : "Inactive"}
+                      </span>
+                    </div>
                     <p className="text-body-md text-on-surface-variant">
                       {doc.specialization} &middot; {doc.departmentId?.name} &middot; {doc.hospitalId?.name} &middot; &#8377;{doc.consultationFee}
                     </p>
                   </div>
                   <button
                     type="button"
+                    disabled={togglingDoctorId === doc._id}
                     onClick={async () => {
+                      const nextState = !doc.isActive;
+                      const label = nextState ? "activate & approve" : "deactivate";
+                      if (
+                        !window.confirm(
+                          `Are you sure you want to ${label} doctor "${doc.userId?.name || doc.specialization}"?`
+                        )
+                      ) {
+                        return;
+                      }
                       setMsg("");
                       setError("");
+                      setTogglingDoctorId(doc._id);
                       try {
-                        await toggleSuperDoctorStatusApi(doc._id, !doc.isActive);
-                        setMsg(`Doctor ${doc.isActive ? "deactivated" : "approved & activated"}.`);
+                        await toggleSuperDoctorStatusApi(doc._id, nextState);
+                        setMsg(`Doctor ${nextState ? "approved & activated" : "deactivated"} successfully.`);
                         await loadAll();
                       } catch (err) {
                         setError(err?.response?.data?.message || "Failed to update doctor status.");
+                      } finally {
+                        setTogglingDoctorId("");
                       }
                     }}
-                    className={`px-3.5 py-2 rounded-md font-label text-label-md ${
+                    className={`px-3.5 py-2 rounded-md font-label text-label-md disabled:opacity-50 ${
                       doc.isActive ? "border border-warning text-warning" : "bg-accent text-on-accent"
                     }`}
                   >
-                    {doc.isActive ? "Deactivate" : "Approve & Activate"}
+                    {togglingDoctorId === doc._id
+                      ? "Updating..."
+                      : doc.isActive
+                      ? "Deactivate"
+                      : "Approve & Activate"}
                   </button>
                 </div>
               ))}

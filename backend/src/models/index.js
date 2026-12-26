@@ -14,6 +14,8 @@ import Room from "./Room.js";
 import RoomRequest from "./RoomRequest.js";
 import EmergencyRequest from "./EmergencyRequest.js";
 import Ambulance from "./Ambulance.js";
+import Driver from "./Driver.js";
+import AmbulanceAssignment from "./AmbulanceAssignment.js";
 import Notification from "./Notification.js";
 import ChatbotConversation from "./ChatbotConversation.js";
 import AuditLog from "./AuditLog.js";
@@ -35,6 +37,8 @@ export {
   RoomRequest,
   EmergencyRequest,
   Ambulance,
+  Driver,
+  AmbulanceAssignment,
   Notification,
   ChatbotConversation,
   AuditLog,

@@ -22,10 +22,13 @@ import {
   authenticateJWT,
   authorizeRoles,
 } from "../middleware/authMiddleware.js";
+import superAdminEmergencyRoutes from "./superAdminEmergencyRoutes.js";
 
 const router = Router();
 
 router.use(authenticateJWT, authorizeRoles("super_admin"));
+
+router.use("/emergency-management", superAdminEmergencyRoutes);
 
 router.get("/dashboard", getGlobalDashboard);
 
