@@ -29,10 +29,15 @@ export function AuthProvider({ children }) {
       setUser(res.data?.user || null);
       setProfile(res.data?.profile || null);
       return res.data;
-    } catch {
-      clearStoredToken();
-      setUser(null);
-      setProfile(null);
+    } catch (err) {
+      const status = err?.response?.status;
+      // Clear session only for genuinely invalid/expired (401) or deactivated (403) tokens,
+      // not on transient network errors or 5xx responses.
+      if (status === 401 || status === 403) {
+        clearStoredToken();
+        setUser(null);
+        setProfile(null);
+      }
       return null;
     } finally {
       setLoading(false);

@@ -11,16 +11,18 @@ const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = getStoredToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
 
-export const getStoredToken = () => localStorage.getItem(TOKEN_KEY);
-export const setStoredToken = (token) => localStorage.setItem(TOKEN_KEY, token);
-export const clearStoredToken = () => localStorage.removeItem(TOKEN_KEY);
+// Use sessionStorage so multiple browser tabs (Patient, Doctor, Dept Admin, Super Admin)
+// maintain independent sessions and never overwrite or log out each other.
+export const getStoredToken = () => sessionStorage.getItem(TOKEN_KEY);
+export const setStoredToken = (token) => sessionStorage.setItem(TOKEN_KEY, token);
+export const clearStoredToken = () => sessionStorage.removeItem(TOKEN_KEY);
 
 // Health
 export const checkBackendHealth = async () => {
