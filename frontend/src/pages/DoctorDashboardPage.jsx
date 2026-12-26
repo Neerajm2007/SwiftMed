@@ -164,18 +164,9 @@ export default function DoctorDashboardPage() {
       .filter(Boolean)
   ).size;
 
-  // Distinct patients assigned to this doctor (matches /doctor/patients rule: Scheduled, In Progress, or Completed)
-  const totalAssignedCount = new Set(
-    appointments
-      .filter(
-        (a) =>
-          a.status === "Scheduled" ||
-          a.status === "In Progress" ||
-          a.status === "Completed"
-      )
-      .map((a) => String(a.patientId?._id || a.patientId || ""))
-      .filter(Boolean)
-  ).size;
+  // Total assigned visits (Scheduled + In Progress + Completed), excluding Cancelled / No-Show.
+  // Dynamically reflects all assigned appointments including those whose patient accounts were deleted.
+  const totalAssignedCount = scheduledCount + inProgressCount + completedCount;
 
   const displayedAppointments =
     activeTab === "completed"
